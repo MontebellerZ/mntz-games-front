@@ -10,7 +10,17 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+coverage
 *.local
+
+# Variáveis de ambiente e certificados locais
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.pfx
 
 # Editor directories and files
 .vscode/*
