@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 132" role="img" aria-labelledby="title desc">
+  <title id="title">Monteverso — versão clara</title>
+  <desc id="desc">Versão reversa do logotipo Monteverso em Neve Quente. O M é uma fita contínua de espessura constante, formada por quatro segmentos angulares e bases horizontais.</desc>
+  <defs>
+    <clipPath id="mountain-ground" clipPathUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="256" height="126" />
+    </clipPath>
+  </defs>
+  <g fill="none" stroke="#F8F7F1" stroke-width="26" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4">
+    <path d="M 22 140 L 82 50 L 120 94 L 172 30 L 232 140" clip-path="url(#mountain-ground)" transform="translate(0 32) scale(0.62)" />
+  </g>
+  <text x="142.5" y="112" fill="#F8F7F1" font-family="Manrope, Inter, Arial, sans-serif" font-size="88" font-weight="800" letter-spacing="-3">onteverso</text>
+</svg>

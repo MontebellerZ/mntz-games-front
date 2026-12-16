@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 154" role="img" aria-labelledby="title desc">
+  <title id="title">Símbolo Monteverso</title>
+  <desc id="desc">Monograma M em forma de cadeia de montanhas, desenhado como uma fita contínua de espessura constante nos quatro segmentos.</desc>
+  <defs>
+    <clipPath id="mountain-ground" clipPathUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="256" height="126" />
+    </clipPath>
+  </defs>
+  <path d="M 22 140 L 82 50 L 120 94 L 172 30 L 232 140" fill="none" stroke="#0B2D2B" stroke-width="26" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" clip-path="url(#mountain-ground)" />
+</svg>

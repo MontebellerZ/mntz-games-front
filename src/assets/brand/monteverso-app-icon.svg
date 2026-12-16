@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Monteverso — ícone do aplicativo</title>
+  <desc id="desc">Símbolo M de montanhas em Neve Quente sobre fundo Montanha Profunda. O monograma mantém a mesma espessura nos quatro segmentos.</desc>
+  <rect width="256" height="256" rx="42" fill="#0B2D2B" />
+  <defs>
+    <clipPath id="mountain-ground" clipPathUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="256" height="126" />
+    </clipPath>
+  </defs>
+  <path d="M 22 140 L 82 50 L 120 94 L 172 30 L 232 140" fill="none" stroke="#F8F7F1" stroke-width="26" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" clip-path="url(#mountain-ground)" transform="translate(18 58) scale(0.86 0.95)" />
+</svg>

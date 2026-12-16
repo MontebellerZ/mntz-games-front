@@ -1,0 +1,24 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Monteverso: Frontend",
+      "type": "pwa-node",
+      "request": "launch",
+      "runtimeExecutable": "node",
+      "program": "${workspaceFolder}\\node_modules\\vite\\bin\\vite.js",
+      "args": ["--host", "localhost", "--port", "5173", "--strictPort"],
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "NO_COLOR": "1"
+      },
+      "console": "internalConsole",
+      "outputCapture": "std",
+      "serverReadyAction": {
+        "pattern": "Local:\\s+(https?://\\S+)",
+        "uriFormat": "%s",
+        "action": "openExternally"
+      }
+    }
+  ]
+}

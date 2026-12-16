@@ -1,0 +1,54 @@
+/* Monteverso — design tokens v2.0
+   Paleta inspirada em montanhas, florestas, pedra e luz do cume. */
+:root {
+  color-scheme: light;
+  --mv-mountain: #0B2D2B; /* primária: montanha profunda */
+  --mv-forest: #4F7C59;   /* secundária: verde natureza */
+  --mv-summit: #F6B73C;   /* destaque: luz do cume */
+  --mv-snow: #F8F7F1;     /* fundo claro: neve quente */
+  --mv-slate: #4A6B8A;    /* apoio: azul ardósia */
+
+  --mv-text: #183331;
+  --mv-text-muted: #60716D;
+  --mv-surface: #FFFFFF;
+  --mv-surface-soft: #F0F1EA;
+  --mv-border: #DDE3DC;
+  --mv-success: #2F7A58;
+  --mv-danger: #B84C42;
+
+  --mv-font-heading: "Manrope", "Inter", system-ui, sans-serif;
+  --mv-font-body: "Inter", system-ui, sans-serif;
+  --mv-radius-sm: 8px;
+  --mv-radius-md: 14px;
+  --mv-radius-lg: 22px;
+  --mv-shadow-card: 0 8px 28px rgba(11, 45, 43, .08);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --mv-text: #F8F7F1;
+  --mv-text-muted: #B6C3BC;
+  --mv-surface: #103633;
+  --mv-surface-soft: #17443F;
+  --mv-border: #2D5851;
+  --mv-shadow-card: 0 8px 28px rgba(0, 0, 0, .22);
+}
+
+/* Usar o dourado como fundo de ação com texto escuro, não como texto pequeno. */
+.mv-button-primary {
+  color: var(--mv-mountain);
+  background: var(--mv-summit);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font: 700 0.95rem/1 var(--mv-font-body);
+  padding: 0.85rem 1.25rem;
+}
+
+.mv-button-primary:hover { filter: brightness(.96); }
+.mv-card {
+  color: var(--mv-text);
+  background: var(--mv-surface);
+  border: 1px solid var(--mv-border);
+  border-radius: var(--mv-radius-lg);
+  box-shadow: var(--mv-shadow-card);
+}

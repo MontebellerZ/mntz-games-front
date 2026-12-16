@@ -1,0 +1,56 @@
+batch_id: frontend
+completed_tasks: [T001, T007]
+blocked_tasks: []
+files_changed:
+  T001:
+    - {file: src/App.tsx, change_type: modified, description: "Navegação, sessão e menu responsivo."}
+    - {file: src/App.scss, change_type: modified, description: "Estilos com tokens da marca e fontes locais."}
+    - {file: src/platform/Explore.tsx, change_type: created, description: "Início e catálogo."}
+    - {file: src/platform/pages/account, change_type: modified, description: "Formulários, perfil e histórico."}
+  T007:
+    - {file: src/platform/Lobby.tsx, change_type: created, description: "Fila e convites privados."}
+    - {file: src/platform/useLobby.ts, change_type: created, description: "Renovação de presença e consulta da fila."}
+    - {file: src/platform/live.ts, change_type: created, description: "Notificações, reconexão e supressão de leituras antigas."}
+    - {file: src/games/checkers, change_type: created, description: "Tabuleiro, trajetória completa, relógios e resultado."}
+upstream_artifacts_consumed:
+  T001:
+    - {artifact: "docs/plan.md", used_for: "Requisitos de conta, marca e navegação."}
+    - {artifact: src/assets/brand/brand-guidelines.md, used_for: "Identidade e direção visual."}
+  T007:
+    - {artifact: "docs/plan.md", used_for: "Oito ritmos exatos, regras de servidor, convite e mesa."}
+evidence_mapping:
+  T001:
+    - {upstream: REQ-001, output: src/App.tsx, evidence: "Navegador local: início em desktop e catálogo via menu a 375 px."}
+    - {upstream: REQ-002, output: src/platform/pages/account/Account.tsx, evidence: tests/flows.test.tsx}
+  T007:
+    - {upstream: "REQ-003 a REQ-006", output: src/games/checkers/MatchPage.tsx, evidence: "tests/checkers.test.ts e tests/flows.test.tsx"}
+traceability:
+  - {requirement: REQ-001, plan_item: "1.1", task: T001, files: [src/App.tsx, src/App.scss], status: completed}
+  - {requirement: REQ-002, plan_item: "1.1", task: T001, files: [src/platform/pages/account/Account.tsx], status: completed}
+  - {requirement: REQ-003, plan_item: "4.3", task: T007, files: [src/games/checkers/game.ts], status: completed}
+  - {requirement: REQ-004, plan_item: "4.3", task: T007, files: [src/platform/Lobby.tsx, src/platform/useLobby.ts], status: completed}
+  - {requirement: REQ-005, plan_item: "4.3", task: T007, files: [src/platform/Lobby.tsx, src/platform/navigation.ts], status: completed}
+  - {requirement: REQ-006, plan_item: "4.3", task: T007, files: [src/platform/live.ts, src/games/checkers/MatchPage.tsx], status: completed}
+protocol_violation: false
+errors: []
+warnings:
+  - severity: info
+    message: "Fluxos de interface testados com API e hub simulados; não foi usado banco ou serviço de email real."
+test_results:
+  shared_suite: {tasks: [T001, T007], command: yarn test, passed: 12, failed: 0, skipped: 0, failures: []}
+  lint: {command: yarn lint, result: passed, warnings: 0}
+  build: {command: yarn build, result: passed}
+  browser:
+    - "Navegação real início → catálogo em largura de 375 px; sem transbordamento horizontal."
+    - "Mesa móvel com dados simulados: 64 botões, 8 colunas e destino destacado após selecionar uma pedra."
+  integration_reported_by_coordinator:
+    result: passed
+    environment: "Dois contextos Edge com API e SQL reais; executado separadamente pelo coordenador."
+repository_layout_validation:
+  date: "2026-12-10"
+  working_directory: frontend repository root
+  tests: { passed: 12, failed: 0 }
+  lint: passed
+  build: passed
+  documentation_links_within_repository: true
+  backend_process_required_for_checks: false
