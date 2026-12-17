@@ -278,6 +278,112 @@ describe('mesa e sessão', () => {
     expect(screen.queryByText('45 PDL')).toBeNull()
   })
 
+  it('repete a página que falhou, reinicia na primeira por categoria e ignora resposta antiga', async () => {
+    history.replaceState(null, '', '/ranking')
+    const board = { season, game: 'Damas', categories: ['Blitz', 'Rápidas'], hasNext: false }
+    const player = { position: 1, id: 'rui', name: 'Rui', avatarUrl: null, rank }
+    let retry = false
+    let delayed = false
+    let finish!: (response: Response) => void
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/accounts/me') return json(user)
+      if (url === '/api/lobby') return json(lobby)
+      if (url === '/api/ranking?category=Blitz&page=1') return json({ ...board, hasNext: true, items: [player] })
+      if (url === '/api/ranking?category=Blitz&page=2') {
+        if (!retry) return problem(503, 'Indisponível', 'Ranking indisponível.')
+        if (delayed) return new Promise<Response>(resolve => { finish = resolve })
+        return json({ ...board, items: [{ ...player, position: 21, name: 'Isa',
+          rank: { ...rank, seriesWins: 1, seriesLosses: 1, pdl: null } }] })
+      }
+      if (url === '/api/ranking?category=R%C3%A1pidas&page=1') return json({ ...board, items: [] })
+      throw Error(url)
+    }))
+    render(<App/>)
+    const next = await screen.findByRole('button', { name: 'Próxima' })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Anterior' }).disabled).toBe(true)
+    fireEvent.click(next)
+    await screen.findByText(/Ranking indisponível/)
+    retry = true
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }))
+    await screen.findByText('21º')
+    expect(screen.getByText('MD3 · 1 × 1')).toBeTruthy()
+    expect(screen.queryByText(/PDL/)).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Próxima' }).disabled).toBe(true)
+    delayed = true
+    act(() => window.dispatchEvent(new Event('focus')))
+    fireEvent.click(screen.getByRole('button', { name: 'Rápidas' }))
+    await screen.findByText(/classificados em Rápidas/)
+    await act(async () => finish(json({ ...board, items: [player] })))
+    expect(screen.queryByRole('link', { name: 'Rui' })).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Paginação do ranking' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Rápidas' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('não consulta nem permite administrar temporadas abrindo a URL sem permissão', async () => {
+    history.replaceState(null, '', '/settings')
+    const fetcher = vi.fn(async (url: string) => url.endsWith('/me') ? json(user) : json(lobby))
+    vi.stubGlobal('fetch', fetcher)
+    render(<App/>)
+    await screen.findByRole('heading', { name: 'Caminho não encontrado.' })
+    expect(fetcher.mock.calls.some(([url]) => url.startsWith('/api/seasons'))).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Iniciar temporada' })).toBeNull()
+  })
+
+  it('não sai da mesa se a rendição falhar e permite tentar novamente', async () => {
+    history.replaceState(null, '', '/match/mesa')
+    let attempts = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/accounts/me') return json(user)
+      if (url === '/api/lobby') return json(lobby)
+      if (url === '/api/matches/mesa') return json(match)
+      if (url === '/api/matches/mesa/resign') return ++attempts === 1 ?
+        problem(503, 'Indisponível', 'Não foi possível desistir.') : json({ ...match, version: 4, result: 'black' })
+      throw Error(url)
+    }))
+    render(<App/>)
+    await screen.findByRole('group', { name: /64 casas/ })
+    fireEvent.click(screen.getByRole('link', { name: 'Lobby' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Sair da partida?' })
+    const leave = within(dialog).getByRole('button', { name: 'Sair da partida' })
+    fireEvent.click(leave)
+    await screen.findByText('Não foi possível desistir.')
+    expect(location.pathname).toBe('/match/mesa')
+    expect(dialog.isConnected).toBe(true)
+    expect(screen.queryByText(/PDL/)).toBeNull()
+    fireEvent.click(leave)
+    await waitFor(() => expect(location.pathname).toBe('/lobby'))
+    expect(attempts).toBe(2)
+  })
+
+  it('reabre o resultado em Campeão sem divisão e com a perda e a penalidade individuais', async () => {
+    history.replaceState(null, '', '/match/mesa')
+    stubTable({ ...match, result: 'black', reason: 'Abandono por desconexão', legalMoves: [],
+      rating: { season: 3, rank: { ...rank, league: 'Campeão', division: null, pdl: 245, shields: 3 },
+        pdlChange: -45, abandoned: true } }, {})
+    render(<App/>)
+    await screen.findByText('Campeão')
+    expect(screen.getByText('245 PDL')).toBeTruthy()
+    expect(screen.getByText('-45 PDL')).toBeTruthy()
+    expect(screen.getByText('Proteção contra rebaixamento: 3')).toBeTruthy()
+    expect(screen.getByText('Penalidade por desconexão aplicada.')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('durante a MD5 não exibe PDL nem patente no resultado de abandono', async () => {
+    history.replaceState(null, '', '/match/mesa')
+    const table = stubTable(match, {})
+    render(<App/>)
+    await screen.findByRole('group', { name: /64 casas/ })
+    table.set({ ...match, version: 4, result: 'black', reason: 'Abandono por desconexão', legalMoves: [],
+      rating: { season: 4, rank: { ...rank, league: null, division: null, games: 4, pdl: null },
+        pdlChange: null, abandoned: true } })
+    refresh()
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText('MD5 · 4 de 5')).toBeTruthy()
+    expect(dialog.getByText('Penalidade por desconexão aplicada.')).toBeTruthy()
+    expect(screen.queryByText(/PDL|Prata|Proteção contra rebaixamento/)).toBeNull()
+  })
+
   it('permite ao admin iniciar sem data de fim e programar a virada depois', async () => {
     history.replaceState(null, '', '/ranking')
     const commands: string[] = []
