@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, errorText, type PlayerRanks, type Rank, type RatingResult, type Season, type Standings } from './api'
+import { useGames, type Game } from './games'
 import { useResource } from './live'
 import { notifications } from './notifications'
 import { PlayerAvatar } from './PlayerAvatar'
@@ -36,14 +37,20 @@ function Retry({ error, reload }: { error: string; reload: () => void }) {
   return <Notice bad>{error} <button type="button" className="inline" onClick={reload}>Tentar novamente</button></Notice>
 }
 
+/** One block per game with ranking; games without categories have no rating. */
 export function ProfileRanks({ id }: { id: string }) {
-  const { data, error, reload } = useResource<PlayerRanks>(`/players/${encodeURIComponent(id)}/ratings`, 60000)
+  const { list } = useGames()
+  return <>{list?.filter(game => game.categories.length).map(game => <GameRanks key={game.id} id={id} game={game}/>)}</>
+}
+
+function GameRanks({ id, game }: { id: string; game: Game }) {
+  const { data, error, reload } = useResource<PlayerRanks>(`/players/${encodeURIComponent(id)}/ratings/${encodeURIComponent(game.id)}`, 60000)
   if (error) return <Retry error={error} reload={reload}/>
   if (!data) return <Loading text="Consultando classificação…"/>
   if (!data.season) return null
   return <section className="panel profile-ranks">
-    <div className="section-head"><h2>{data.game} · Temporada {data.season.id}</h2>
-      <Link className="text-link" href="/ranking">Ver ranking <Icon name="arrow" size={16}/></Link>
+    <div className="section-head"><h2>{game.name} · Temporada {data.season.id}</h2>
+      <Link className="text-link" href={`/ranking?game=${encodeURIComponent(game.id)}`}>Ver ranking <Icon name="arrow" size={16}/></Link>
     </div>
     <div className="rank-grid">{data.ranks.map(rank => <div key={rank.category}>
       <span className="data-label">{rank.category}</span>
@@ -52,29 +59,43 @@ export function ProfileRanks({ id }: { id: string }) {
   </section>
 }
 
-export function Ranking({ admin }: { admin: boolean }) {
-  const [category, setCategory] = useState('Blitz')
-  const [page, setPage] = useState(1)
+/** The ranking opens on the first category the lobby offers; categories without a mode yet stay one click away. */
+const opening = (game: Game) => game.categories.find(c => game.modes.some(m => m.category === c)) ?? game.categories[0]
+
+export function Ranking({ admin, game: initial }: { admin: boolean; game?: string }) {
+  const games = useGames()
+  const ranked = games.list?.filter(game => game.categories.length) ?? []
+  const [picked, setPicked] = useState(initial)
+  const [choice, setChoice] = useState<{ category?: string; page: number }>({ page: 1 })
+  const game = ranked.find(g => g.id === picked) ?? ranked[0]
+  const category = game && (choice.category && game.categories.includes(choice.category) ? choice.category : opening(game))
   return <><PageTitle tag="Competição" title="Ranking">Complete as cinco partidas classificatórias de cada categoria para entrar na tabela.</PageTitle>
     <section className="panel standings">
-      <RankingPage key={`${category}:${page}`} category={category} page={page} setPage={setPage}
-        select={value => { setCategory(value); setPage(1) }}/>
+      {games.error && !games.list ? <Retry error={games.error} reload={games.reload}/> : !games.list ? <Loading text="Consultando ranking…"/> :
+        !game ? <Notice>Nenhum jogo tem ranking no momento.</Notice> : <>
+          {ranked.length > 1 && <div className="buttons rank-games" role="group" aria-label="Jogo">
+            {ranked.map(g => <button key={g.id} type="button" aria-pressed={g === game} className={`btn small ${g === game ? 'dark' : 'quiet'}`}
+              onClick={() => { setPicked(g.id); setChoice({ page: 1 }) }}>{g.name}</button>)}</div>}
+          <RankingPage key={`${game.id}:${category}:${choice.page}`} game={game} category={category!} page={choice.page}
+            setPage={page => setChoice({ category, page })} select={value => setChoice({ category: value, page: 1 })}/>
+        </>}
     </section>
     {admin && <Link className="btn quiet season-settings" href="/settings">Configurações da temporada <Icon name="chevron" size={16}/></Link>}
   </>
 }
 
-function RankingPage({ category, page, setPage, select }: {
-  category: string; page: number; setPage: (value: number) => void; select: (value: string) => void
+function RankingPage({ game, category, page, setPage, select }: {
+  game: Game; category: string; page: number; setPage: (value: number) => void; select: (value: string) => void
 }) {
-  const { data, error, reload } = useResource<Standings>(`/ranking?category=${encodeURIComponent(category)}&page=${page}`, 60000)
+  const path = `/games/${encodeURIComponent(game.id)}/ranking?category=${encodeURIComponent(category)}&page=${page}`
+  const { data, error, reload } = useResource<Standings>(path, 60000)
   if (error) return <Retry error={error} reload={reload}/>
   if (!data) return <Loading text="Consultando ranking…"/>
   if (!data.season) return <Notice>A primeira temporada ainda não começou. Por enquanto, as partidas não valem pontos.</Notice>
   return <>
-    <div className="section-head"><h2>{data.game} · Temporada {data.season.id}</h2>
+    <div className="section-head"><h2>{game.name} · Temporada {data.season.id}</h2>
       {data.season.endsOn && <span>Até {date(data.season.endsOn)}</span>}</div>
-    <div className="buttons rank-categories" role="group" aria-label="Categoria de tempo">
+    <div className="buttons rank-categories" role="group" aria-label="Categoria">
       {data.categories.map(value => <button key={value} type="button" aria-pressed={value === category}
         className={`btn small ${category === value ? 'dark' : 'quiet'}`} onClick={() => select(value)}>{value}</button>)}
     </div>

@@ -1,7 +1,12 @@
 export type User = { id: string; email: string; name: string; avatarUrl: string | null; bannerUrl: string | null; isAdmin: boolean }
-export type Side = 'white' | 'black'
-export type Result = Side | 'draw'
-export type Rhythm = { id: string; minutes: number; increment: number; category: string }
+export type Clock = { initialMs: number; incrementMs: number }
+/** A way to play a game (a time control, a board size…). The queue only pairs tickets of the same mode. */
+export type GameMode = {
+  id: string; name: string; category: string | null; clock: Clock | null
+  minSeats: number; maxSeats: number; queueSeats: number
+}
+/** Server catalog entry; `categories` are the separate ratings of the game (empty: no ranking). */
+export type GameInfo = { id: string; name: string; modeLabel: string; modes: GameMode[]; categories: string[]; agreedDraws: boolean }
 export type Season = { id: number; startsOn: string; endsOn: string | null }
 export type Rank = {
   category: string; games: number; league: string | null; division: number | null; pdl: number | null
@@ -13,26 +18,49 @@ export type Standings = {
   season: Season | null; game: string; categories: string[]; hasNext: boolean
   items: { position: number; id: string; name: string; avatarUrl: string | null; rank: Rank }[]
 }
-export type Lobby = {
-  rhythms: Rhythm[]
-  queue: string | null
-  invite: { code: string; rhythm: string; expiresAt: string } | null
-  matchId: string | null
-  lastRhythm: string | null
+export type QueueTicket = { game: string; mode: string; queuedAt: string }
+export type RoomMember = { id: string; name: string; avatarUrl: string | null; host: boolean; ready: boolean }
+/**
+ * The viewer's room. A proposal is the ready check formed by the queue: it has no code, hides its members and keeps
+ * the queue ticket. `host` and `ready` describe the viewer; `checkDeadline` is set while everyone confirms the start.
+ */
+export type Room = {
+  code: string | null; game: string; mode: string; capacity: number; public: boolean; host: boolean; proposal: boolean
+  members: RoomMember[]; count: number; minSeats: number; checkDeadline: string | null; ready: boolean; readyCount: number
 }
-export type InviteDetails = { host: string; hostAvatarUrl: string | null; rhythm: Rhythm; expiresAt: string; own: boolean }
-export type MatchMove = { path: number[]; capture: boolean }
-export type Match = {
-  id: string; rhythm: string; whiteId: string; whiteName: string; whiteAvatarUrl: string | null; blackId: string; blackName: string; blackAvatarUrl: string | null; side: Side | null
-  whiteToMove: boolean; board: string; legalMoves: number[][]
-  whiteMs: number; blackMs: number; serverNow: string; version: number
-  result: Result | null; reason: string | null; drawOfferedBy: Side | null
-  rating: RatingResult | null
-  moves: MatchMove[]; score: { white: number; black: number } | null
-  graceMs: number; whiteOnline: boolean; blackOnline: boolean; abandonMs: number | null; drawDeclinedBy: Side | null
-  rematchBy: Side | null; rematchId: string | null; rematchDeclined: boolean; canRematch: boolean
+export type Lobby = { queue: QueueTicket | null; room: Room | null; matchId: string | null; last: { game: string; mode: string } | null }
+export type PublicRoom = {
+  code: string; game: string; mode: string; capacity: number; count: number; host: string; hostAvatarUrl: string | null; createdAt: string
 }
-export type HistoryEntry = { id: string; gameName: string; rhythm: string; opponentId: string; opponent: string; opponentAvatarUrl: string | null; result: Result; finishedAt: string; side?: Side }
+export type RoomDetails = {
+  code: string; game: string; mode: string; capacity: number; public: boolean; host: string; hostAvatarUrl: string | null
+  members: RoomMember[]; expiresAt: string; own: boolean; joined: boolean; checking: boolean
+}
+export type Outcome = 'win' | 'draw' | 'loss'
+/**
+ * One player at the table. `clockMs` is the balance at `serverNow`; `abandonMs` only exists for an awaited seat that
+ * went offline. Presence, offers and rematch requests are hidden (false) from spectators; `score` only after the end.
+ */
+export type SeatView = {
+  seat: number; id: string; name: string; avatarUrl: string | null; clockMs: number | null; awaited: boolean; online: boolean
+  abandonMs: number | null; left: boolean; abandoned: boolean; place: number | null; outcome: Outcome | null
+  drawOffered: boolean; drawDeclined: boolean; rematch: boolean; score: number | null
+}
+/** A match as the viewer sees it; `state` is the game's own projection and `seat` is null for spectators. */
+export type Match<S = unknown> = {
+  id: string; game: string; gameName: string; mode: string; modeName: string; category: string | null
+  seat: number | null; seats: SeatView[]; state: S; serverNow: string; version: number
+  finishedAt: string | null; reason: string | null; graceMs: number; agreedDraws: boolean
+  rematchId: string | null; rematchDeclined: boolean; canRematch: boolean; rating: RatingResult | null
+}
+export type HistoryOpponent = {
+  id: string; name: string; avatarUrl: string | null; seat: number; place: number | null; outcome: Outcome | null; left: boolean
+}
+export type HistoryEntry = {
+  id: string; game: string; gameName: string; mode: string; modeName: string; category: string | null
+  seat: number; place: number | null; outcome: Outcome | null; reason: string | null; finishedAt: string | null
+  opponents: HistoryOpponent[]
+}
 export type HistoryPage = { items: HistoryEntry[]; hasNext: boolean }
 /** Public identity of another player; never carries the email. */
 export type PlayerProfile = { id: string; name: string; avatarUrl: string | null; bannerUrl: string | null }

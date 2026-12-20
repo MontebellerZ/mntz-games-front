@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useResource } from '../../live'
 import type { HistoryEntry, HistoryPage, PlayerProfile, User } from '../../api'
-import { resultLabel } from '../../../games/checkers/game'
+import { useGames } from '../../games'
+import { names, outcomeLabel, outcomeTone } from '../../match/format'
 import { Icon, Link, Loading, Notice, PageTitle } from '../../ui'
 import { PlayerAvatar } from '../../PlayerAvatar'
 import { PlayerLink } from '../../PlayerLink'
@@ -14,9 +15,14 @@ function Cover({ name, avatarUrl, bannerUrl }: { name: string; avatarUrl: string
   </div>
 }
 
-const when = (item: HistoryEntry) => new Date(item.finishedAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
-const matchDetails = (item: HistoryEntry) => `${item.gameName} · ${item.rhythm} · ${when(item)}`
-const resultTone = (item: HistoryEntry) => item.result === 'draw' ? 'draw' : item.result === item.side ? 'victory' : 'defeat'
+const when = (item: HistoryEntry) => item.finishedAt ? new Date(item.finishedAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''
+const matchDetails = (item: HistoryEntry) => [item.gameName, item.modeName, when(item)].filter(Boolean).join(' · ')
+
+function Opponents({ item, viewerId }: { item: HistoryEntry; viewerId: string }) {
+  if (!item.opponents.length) return <>Partida sem adversários</>
+  return <>Contra {item.opponents.map((o, i) => <Fragment key={o.id}>{i > 0 && (i === item.opponents.length - 1 ? ' e ' : ', ')}
+    {o.id === viewerId ? <Link href="/profile">você</Link> : <PlayerLink id={o.id}>{o.name}</PlayerLink>}</Fragment>)}</>
+}
 
 function HistoryRows({ entries, own, viewerId, filtered }: {
   entries: HistoryEntry[]; own: boolean; viewerId: string; filtered: boolean
@@ -26,15 +32,18 @@ function HistoryRows({ entries, own, viewerId, filtered }: {
       {filtered ? <p>Nenhuma partida corresponde aos filtros.</p> :
         own ? <><p>Quando uma mesa terminar, o resultado aparece aqui.</p><Link className="btn quiet" href="/lobby">Buscar partida <Icon name="arrow" size={16}/></Link></> :
           <p>Este jogador ainda não terminou nenhuma partida.</p>}</div>}
-    {entries.map(item =>
-      <div className="history-item" key={item.id}>
-        <PlayerAvatar name={item.opponent} src={item.opponentAvatarUrl} className="history-avatar"/><span className="history-player">
-          <strong>Contra {item.opponentId === viewerId ? <Link href="/profile">você</Link> : <PlayerLink id={item.opponentId}>{item.opponent}</PlayerLink>}</strong>
+    {entries.map(item => {
+      const first = item.opponents[0]
+      return <div className="history-item" key={item.id}>
+        <PlayerAvatar name={first?.name ?? item.gameName} src={first?.avatarUrl ?? null} className="history-avatar"/><span className="history-player">
+          <strong><Opponents item={item} viewerId={viewerId}/></strong>
           <small>{matchDetails(item)}</small></span>
-        <span className={`pill history-result history-result--${resultTone(item)}`}>{resultLabel(item.result, item.side)}</span>
-        <Link className="text-link history-match-link" href={`/match/${encodeURIComponent(item.id)}`} aria-label={`Ver partida contra ${item.opponent}`}>
+        <span className={`pill history-result history-result--${outcomeTone(item.outcome)}`}>{outcomeLabel(item, item.opponents.length + 1)}</span>
+        <Link className="text-link history-match-link" href={`/match/${encodeURIComponent(item.id)}`}
+          aria-label={item.opponents.length ? `Ver partida de ${item.gameName} contra ${names(item.opponents.map(o => o.name))}` : `Ver partida de ${item.gameName}`}>
           Ver partida <Icon name="chevron" size={16}/></Link>
-      </div>)}
+      </div>
+    })}
   </>
 }
 
@@ -60,6 +69,7 @@ function HistoryResults({ path, page, setPage, own, viewerId, filtered }: {
 /** Paged, filterable history; "Contra mim" only makes sense on someone else's profile. */
 function History({ playerId, viewerId, title = 'Histórico de partidas' }: { playerId: string; viewerId: string; title?: string }) {
   const own = playerId === viewerId
+  const games = useGames()
   const [page, setPage] = useState(1)
   const [game, setGame] = useState('')
   const [search, setSearch] = useState('')
@@ -73,7 +83,7 @@ function History({ playerId, viewerId, title = 'Histórico de partidas' }: { pla
     <div className="section-head"><h2>{title}</h2></div>
     <div className="history-filters">
       <label>Jogo<select value={game} onChange={event => { setGame(event.target.value); setPage(1) }}>
-        <option value="">Todos os jogos</option><option>Damas</option>
+        <option value="">Todos os jogos</option>{games.list?.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
       </select></label>
       <label>Nome do adversário<input type="search" value={search} maxLength={80} onChange={event => { setSearch(event.target.value); setPage(1) }}/></label>
       {!own && <button type="button" className={`btn ${againstMe ? 'primary' : 'quiet'}`} aria-pressed={againstMe}
@@ -105,7 +115,7 @@ export function Player({ user }: { user: User }) {
 }
 
 export function MyHistory({ user }: { user: User }) {
-  return <><PageTitle tag="Área do jogador" title="Histórico de partidas">Reveja seus confrontos, ritmos e resultados.</PageTitle>
+  return <><PageTitle tag="Área do jogador" title="Histórico de partidas">Reveja seus confrontos e resultados.</PageTitle>
     <History playerId={user.id} viewerId={user.id} title="Partidas encerradas"/>
   </>
 }

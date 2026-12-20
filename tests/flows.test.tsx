@@ -2,10 +2,14 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
+import type { CheckersState } from '../src/games/checkers/rules'
+import type {
+  GameInfo, GameMode, HistoryEntry, HistoryOpponent, Lobby, Match, PublicRoom, Rank, Room, RoomDetails, RoomMember, SeatView, Standings, User,
+} from '../src/platform/api'
+import type { GameClient, TableProps } from '../src/platform/games'
 import { PlayerAvatar } from '../src/platform/PlayerAvatar'
 import { useLobby } from '../src/platform/useLobby'
 import { useResource } from '../src/platform/live'
-import type { Lobby, Match, User } from '../src/platform/api'
 
 const hub = vi.hoisted(() => ({
   on: vi.fn(), off: vi.fn(), onreconnecting: vi.fn(), onreconnected: vi.fn(), onclose: vi.fn(),
@@ -24,24 +28,90 @@ vi.mock('@microsoft/signalr', () => ({
     build() { return hub }
   },
 }))
+// A second game registered only in the tests: 3 to 5 seats, no clock, no draws and no seat looks. It proves that the
+// platform (lobby, table page, dialogs, history, ranking) works for any game plugged through the GameClient contract.
+vi.mock('../src/games', async importOriginal => {
+  const original = await importOriginal<typeof import('../src/games')>()
+  const { createElement: h } = await import('react')
+  const { SeatCard } = await import('../src/platform/match/SeatCard')
+  const Table = ({ match, busy, act, received, reload, connected, status }: TableProps) => h('div', { className: 'match-layout' },
+    h('section', { 'aria-label': 'Mesa' }, ...match.seats.map(s => h(SeatCard, { key: s.seat, match, seat: s, received, reload, connected }))),
+    h('aside', { className: 'match-sidebar' }, status,
+      h('button', { type: 'button', disabled: busy || Boolean(match.finishedAt) || match.seat === null, onClick: () => void act({ bid: 1 }) }, 'Dar lance')))
+  const auction: GameClient = {
+    id: 'leilao', Table, rules: '',
+    card: { serial: 'MV / 002', series: 'TESTE', tag: 'Leilão', summary: 'Lances às cegas.', players: '3 a 5 jogadores', duration: '20 min', Art: () => null },
+  }
+  return { ...original, games: [...original.games, auction] }
+})
 
 const user: User = { id: 'user', name: 'Lia', email: 'lia@example.test', avatarUrl: null, bannerUrl: null, isAdmin: false }
 const season = { id: 1, startsOn: '2026-12-15', endsOn: null }
-const rank = { category: 'Blitz', games: 8, league: 'Prata', division: 3, pdl: 45, seriesWins: null, seriesLosses: null, shields: 0 }
-const rhythms = ['3+0','3+2','5+0','5+3','10+0','10+5','sem-limite'].map(id => ({
-  id, minutes: id === 'sem-limite' ? 0 : Number(id.split('+')[0]),
-  increment: id === 'sem-limite' ? 0 : Number(id.split('+')[1]),
-  category: id === 'sem-limite' ? 'Clássicas' : id.startsWith('10+') ? 'Rápidas' : 'Blitz',
-}))
-const lobby: Lobby = { rhythms, queue: null, invite: null, matchId: null, lastRhythm: null }
-const match: Match = {
-  id: 'mesa', rhythm: '5+0', whiteId: 'user', whiteName: 'Lia', whiteAvatarUrl: null, blackId: 'rui', blackName: 'Rui', blackAvatarUrl: null, side: 'white', version: 3,
-  board: '.'.repeat(40) + 'w' + '.'.repeat(23), legalMoves: [[40, 26, 12], [40, 26, 8]],
-  whiteToMove: true, serverNow: '2026-01-01T00:00:00Z', whiteMs: 300000, blackMs: 300000,
-  result: null, reason: null, drawOfferedBy: null, moves: [], score: null, rating: null,
-  graceMs: 0, whiteOnline: true, blackOnline: true, abandonMs: null, drawDeclinedBy: null,
-  rematchBy: null, rematchId: null, rematchDeclined: false, canRematch: false,
+const rank: Rank = { category: 'Blitz', games: 8, league: 'Prata', division: 3, pdl: 45, seriesWins: null, seriesLosses: null, shields: 0 }
+
+// Same rule as the server: initial + 40 × increment, in seconds.
+function damasMode(id: string): GameMode {
+  const [minutes, increment] = id.split('+').map(Number)
+  const clock = id === 'sem-limite' ? null : { initialMs: minutes * 60000, incrementMs: increment * 1000 }
+  const total = clock && minutes * 60 + 40 * increment
+  const category = total === null ? 'Clássicas' : total < 180 ? 'Bullet' : total < 600 ? 'Blitz' : 'Rápidas'
+  return { id, name: clock ? `${minutes} + ${increment}` : 'Sem limite', category, clock, minSeats: 2, maxSeats: 2, queueSeats: 2 }
 }
+const damas: GameInfo = {
+  id: 'damas', name: 'Damas', modeLabel: 'Ritmo', agreedDraws: true, categories: ['Bullet', 'Blitz', 'Rápidas', 'Clássicas'],
+  modes: ['3+0', '3+2', '5+0', '5+3', '10+0', '10+5', 'sem-limite'].map(damasMode),
+}
+const auctionMode: GameMode = { id: 'padrao', name: 'Padrão', category: null, clock: null, minSeats: 3, maxSeats: 5, queueSeats: 4 }
+const leilao: GameInfo = { id: 'leilao', name: 'Leilão', modeLabel: 'Formato', agreedDraws: false, categories: [], modes: [auctionMode] }
+/** Open on the server but unknown to this build of the site. */
+const xadrez: GameInfo = { ...damas, id: 'xadrez', name: 'Xadrez' }
+
+const lobby: Lobby = { queue: null, room: null, matchId: null, last: null }
+const ticket = (mode = '5+0', game = 'damas') => ({ game, mode, queuedAt: '2026-01-01T00:00:00Z' })
+const member = (id: string, name: string, extra: Partial<RoomMember> = {}): RoomMember =>
+  ({ id, name, avatarUrl: null, host: false, ready: false, ...extra })
+const room = (extra: Partial<Room> = {}): Room => ({
+  code: 'XYZ', game: 'damas', mode: '5+0', capacity: 2, public: false, host: true, proposal: false,
+  members: [member('user', 'Lia', { host: true })], count: 1, minSeats: 2, checkDeadline: null, ready: false, readyCount: 0, ...extra,
+})
+const future = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString()
+
+const seat = (n: number, id: string, name: string, extra: Partial<SeatView> = {}): SeatView => ({
+  seat: n, id, name, avatarUrl: null, clockMs: 300000, awaited: false, online: true, abandonMs: null, left: false, abandoned: false,
+  place: null, outcome: null, drawOffered: false, drawDeclined: false, rematch: false, score: null, ...extra,
+})
+const boardWith = (pieces: Record<number, string>) => Array.from({ length: 64 }, (_, i) => pieces[i] ?? '.').join('')
+// a3 = 40, c5 = 26, e7 = 12, a7 = 8: the white piece on a3 may capture twice, ending on e7 or a7.
+const state: CheckersState = { board: boardWith({ 40: 'w', 33: 'b', 17: 'b' }), whiteToMove: true, legalMoves: [[40, 26, 12], [40, 26, 8]], moves: [] }
+const match: Match = {
+  id: 'mesa', game: 'damas', gameName: 'Damas', mode: '5+0', modeName: '5 + 0', category: 'Blitz', seat: 0,
+  seats: [seat(0, 'user', 'Lia', { awaited: true }), seat(1, 'rui', 'Rui')], state, serverNow: '2026-01-01T00:00:00Z', version: 3,
+  finishedAt: null, reason: null, graceMs: 0, agreedDraws: true, rematchId: null, rematchDeclined: false, canRematch: false, rating: null,
+}
+const auctionMatch: Match = {
+  ...match, id: 'leilao-1', game: 'leilao', gameName: 'Leilão', mode: 'padrao', modeName: 'Padrão', category: null, version: 7,
+  agreedDraws: false, state: {}, seats: [
+    seat(0, 'user', 'Lia', { clockMs: null }), seat(1, 'rui', 'Rui', { clockMs: null, awaited: true }),
+    seat(2, 'cris', 'Cris', { clockMs: null, awaited: true, online: false, abandonMs: 30000 }), seat(3, 'dani', 'Dani', { clockMs: null }),
+  ],
+}
+/** The match as it ends: per-seat results in seat order, no one awaited and, in Damas, no legal moves left. */
+const finished = (m: Match, results: Partial<SeatView>[], extra: Partial<Match> = {}): Match => ({
+  ...m, version: m.version + 1, finishedAt: '2026-01-01T00:10:00Z', reason: 'resignation',
+  state: m.game === 'damas' ? { ...(m.state as CheckersState), legalMoves: [] } : m.state,
+  seats: m.seats.map((s, i) => ({ ...s, awaited: false, abandonMs: null, ...results[i] })), ...extra,
+})
+/** One more version of the match with changes to some seats. */
+const update = (m: Match, seats: Record<number, Partial<SeatView>>, extra: Partial<Match> = {}): Match =>
+  ({ ...m, version: m.version + 1, seats: m.seats.map(s => ({ ...s, ...seats[s.seat] })), ...extra })
+
+const opponent = (id: string, name: string, extra: Partial<HistoryOpponent> = {}): HistoryOpponent =>
+  ({ id, name, avatarUrl: null, seat: 1, place: null, outcome: null, left: false, ...extra })
+const entry = (id: string, extra: Partial<HistoryEntry>): HistoryEntry => ({
+  id, game: 'damas', gameName: 'Damas', mode: '5+0', modeName: '5 + 0', category: 'Blitz', seat: 0, place: null, outcome: null,
+  reason: 'resignation', finishedAt: '2026-01-01T00:10:00Z', opponents: [], ...extra,
+})
+
 const json = (value: unknown) => Response.json(value)
 const problem = (status: number, title: string, detail: string) => Response.json({ title, detail }, { status })
 function loadCropPreview(dialog: HTMLElement, width = 1200, height = 800) {
@@ -49,198 +119,632 @@ function loadCropPreview(dialog: HTMLElement, width = 1200, height = 800) {
   Object.defineProperties(image, { naturalWidth: { value: width }, naturalHeight: { value: height } })
   fireEvent.load(image)
 }
+
+type Handler = (url: string, init: RequestInit) => Response | Promise<Response>
+let catalog: () => Response
+let publicRooms: PublicRoom[]
+const unexpected: string[] = []
+/**
+ * Stubs the API. The game catalog and the public room lists answer from shared fixtures; everything else goes to the
+ * test's handler. A request the handler rejects, or a command without the anti-forgery header, fails the test.
+ */
+function serve(handler: Handler) {
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method !== 'GET' && new Headers(init.headers).get('X-Monteverso') !== '1') unexpected.push(`${init.method} ${url}: sem X-Monteverso`)
+    if (url === '/api/games') return catalog()
+    const rooms = url.match(/^\/api\/lobby\/rooms\?game=(.+)$/)
+    if (rooms) return json(publicRooms.filter(r => r.game === decodeURIComponent(rooms[1])))
+    try { return await handler(url, init) }
+    catch (e) {
+      unexpected.push(`${init.method} ${url}: ${e instanceof Error ? e.message : String(e)}`)
+      return problem(500, 'Falha no teste', 'Pedido inesperado.')
+    }
+  })
+  vi.stubGlobal('fetch', fetcher)
+  return fetcher
+}
+const body = (init: RequestInit) => init.body === undefined ? undefined : JSON.parse(String(init.body))
+
+/** A signed-in lobby that changes with the given commands ("POST /api/lobby/queue"); `sent` lists them with their bodies. */
+function stubLobby(initial: Lobby, commands: Record<string, (current: Lobby, sent: any) => Lobby> = {}, other?: Handler) {
+  let current = initial
+  const sent: string[] = []
+  const fetcher = serve(async (url, init) => {
+    if (url === '/api/accounts/me') return json(user)
+    if (url === '/api/lobby') return json(current)
+    const key = `${init.method} ${url}`
+    const command = commands[key]
+    if (command) {
+      const payload = body(init)
+      sent.push(payload === undefined ? key : `${key} ${JSON.stringify(payload)}`)
+      current = command(current, payload)
+      return json(current)
+    }
+    if (other) return other(url, init)
+    throw Error('sem resposta')
+  })
+  return { sent, fetcher, set: (next: Lobby) => { current = next } }
+}
+
+/** A signed-in table: GET returns the current match, each POST runs its command; other matches come from `tables`. */
+function stubTable(initial: Match, commands: Record<string, (current: Match, sent: any) => Match> = {}) {
+  let current = initial
+  const posts: string[] = [], bodies: unknown[] = []
+  const tables: Record<string, Match> = {}
+  serve(async (url, init) => {
+    if (url === '/api/accounts/me') return json(user)
+    if (url === '/api/lobby') return json(lobby)
+    if (init.method === 'POST') {
+      if (!commands[url]) throw Error('comando sem resposta')
+      posts.push(url)
+      const payload = body(init)
+      if (payload !== undefined) bodies.push(payload)
+      current = commands[url](current, payload)
+      return json(current)
+    }
+    if (url === `/api/matches/${current.id}`) return json(current)
+    if (tables[url]) return json(tables[url])
+    throw Error('sem resposta')
+  })
+  return { posts, bodies, tables, get: () => current, set: (next: Match) => { current = next } }
+}
+const refresh = () => act(() => hub.on.mock.calls.find(([event]) => event === 'Refresh')![1]())
+const checked = () => screen.getByRole<HTMLInputElement>('radio', { checked: true }).value
+const categoryText = () => document.querySelector('.rhythm-panel p')?.textContent ?? null
+const modes = () => document.querySelector<HTMLFieldSetElement>('fieldset.rhythms')!
+
 beforeEach(() => {
+  catalog = () => json([damas])
+  publicRooms = []
   history.replaceState(null, '', '/')
   sessionStorage.clear()
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); vi.useRealTimers() })
+afterEach(() => {
+  cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); vi.useRealTimers()
+  expect(unexpected.splice(0)).toEqual([])
+})
 
-describe('mesa e sessão', () => {
-  it('cria e cancela um convite, entra na fila exata e vai à mesa quando chega Refresh', async () => {
+describe('lobby', () => {
+  const toMatch: Handler = async url => {
+    if (url === '/api/matches/mesa') return json(match)
+    throw Error('sem resposta')
+  }
+
+  it('escolhe o ritmo com a categoria, entra e sai da fila e abre a mesa quando a partida começa', async () => {
+    const lobbyApi = stubLobby(lobby, {
+      'POST /api/lobby/queue': (_, sent) => ({ ...lobby, queue: ticket(sent.mode, sent.game) }),
+      'DELETE /api/lobby/queue': () => lobby,
+    }, toMatch)
     history.replaceState(null, '', '/lobby')
-    let activeLobby = lobby
-    const fetcher = vi.fn(async (url: string, init: RequestInit) => {
-      if (url.endsWith('/me')) return json(user)
-      if (url.endsWith('/invites')) {
-        if (init.method === 'POST') {
-          expect(JSON.parse(String(init.body))).toEqual({ rhythm: '10+5' })
-          activeLobby = { ...lobby, invite: { code: 'XYZ', rhythm: '10+5', expiresAt: '2026-01-02T00:00:00Z' } }
-        } else { expect(init.method).toBe('DELETE'); activeLobby = lobby }
-      }
-      if (url.endsWith('/queue')) {
-        expect(JSON.parse(String(init.body))).toEqual({ rhythm: '10+5' })
-        activeLobby = { ...lobby, queue: '10+5' }
-      }
-      if (url.endsWith('/mesa')) return json(match)
-      return json(activeLobby)
-    })
-    vi.stubGlobal('fetch', fetcher)
     render(<App/>)
-    expect(await screen.findAllByRole('radio')).toHaveLength(7)
+    expect(await screen.findByRole('heading', { name: 'Ritmo da partida' })).toBeTruthy()
+    expect(screen.getByText('Damas / Online')).toBeTruthy()
+    expect(screen.getAllByRole('radio')).toHaveLength(7)
+    expect(checked()).toBe('5+0')
+    expect(categoryText()).toBe('Categoria: Blitz. Cada categoria tem sua própria classificação.')
     expect(screen.getByText('Sem relógio')).toBeTruthy()
-    expect(screen.getByRole<HTMLInputElement>('radio', { checked: true }).value).toBe('5+0')
+    expect(screen.queryByLabelText('Jogo')).toBeNull()
+    expect(screen.queryByLabelText('Lugares')).toBeNull()
+    expect(screen.getByText('Entre na fila para jogar contra outra pessoa em Damas · 5 + 0.')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('radio', { name: /10 \+ 5/ }))
+    expect(categoryText()).toBe('Categoria: Rápidas. Cada categoria tem sua própria classificação.')
+    fireEvent.click(screen.getByRole('radio', { name: /Sem limite/ }))
+    expect(categoryText()).toBe('Categoria: Clássicas. Cada categoria tem sua própria classificação.')
     fireEvent.click(screen.getByRole('radio', { name: /10 \+ 5/ }))
     await act(async () => { window.dispatchEvent(new Event('focus')) })
-    expect(screen.getByRole<HTMLInputElement>('radio', { checked: true }).value).toBe('10+5')
-    fireEvent.click(screen.getByRole('button', { name: 'Criar convite privado' }))
-    const link = await screen.findByDisplayValue(`${location.origin}/invite/XYZ`)
-    expect((link as HTMLInputElement).readOnly).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Cancelar convite' }))
-    await waitFor(() => expect(screen.queryByText('Compartilhe sua mesa')).toBeNull())
+    expect(checked()).toBe('10+5')
+
     fireEvent.click(screen.getByRole('button', { name: 'Buscar partida' }))
-    await screen.findByRole('heading', { name: /Procurando adversário/ })
-    activeLobby = { ...lobby, matchId: 'mesa' }
-    act(() => hub.on.mock.calls.find(([event]) => event === 'Refresh')![1]())
-    await screen.findByRole('group', { name: /64 casas/ })
-    expect(location.pathname).toBe('/match/mesa')
+    expect(await screen.findByRole('heading', { name: 'Procurando adversário…' })).toBeTruthy()
+    expect(screen.getByText('Fila Damas · 10 + 5. Mantenha esta página aberta; a mesa abrirá automaticamente.')).toBeTruthy()
+    expect(modes().disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Criar sala' }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Buscar partida' }).disabled).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sair da fila' }))
+    await waitFor(() => expect(screen.queryByText('Procurando adversário…')).toBeNull())
+    expect(modes().disabled).toBe(false)
+    expect(checked()).toBe('10+5')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar partida' }))
+    await screen.findByText('Procurando adversário…')
+    lobbyApi.set({ ...lobby, matchId: 'mesa' })
+    await refresh()
+    await waitFor(() => expect(location.pathname).toBe('/match/mesa'))
+    expect(await screen.findByRole('group', { name: /64 casas/ })).toBeTruthy()
+    expect(lobbyApi.sent).toEqual([
+      'POST /api/lobby/queue {"game":"damas","mode":"10+5"}', 'DELETE /api/lobby/queue', 'POST /api/lobby/queue {"game":"damas","mode":"10+5"}',
+    ])
   })
 
   it.each([
-    ['10+5', '10+5'],
-    ['sem-limite', 'sem-limite'],
-    ['1+0', '5+0'],
-  ])('pré-seleciona o último ritmo jogado (%s), se ainda disponível', async (lastRhythm, expected) => {
+    ['o último ritmo jogado', [damas], { game: 'damas', mode: '10+5' }, '10+5'],
+    ['o último ritmo, mesmo sem relógio', [damas], { game: 'damas', mode: 'sem-limite' }, 'sem-limite'],
+    ['5 + 0 quando o último ritmo não existe mais', [damas], { game: 'damas', mode: '1+0' }, '5+0'],
+    ['Damas em 5 + 0 quando o último jogo não está neste site', [damas, xadrez], { game: 'xadrez', mode: '10+5' }, '5+0'],
+  ])('começa com %s e volta a ele ao reabrir o lobby', async (_, games, last, expected) => {
+    catalog = () => json(games)
+    const lobbyApi = stubLobby({ ...lobby, last }, { 'POST /api/lobby/queue': (current, sent) => ({ ...current, queue: ticket(sent.mode, sent.game) }) })
     history.replaceState(null, '', '/lobby')
-    let activeLobby = { ...lobby, lastRhythm }
-    const posts: unknown[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-      if (url === '/api/accounts/me') return json(user)
-      if (url === '/api/lobby') return json(activeLobby)
-      if (url === '/api/lobby/queue' && init.method === 'POST') {
-        posts.push(JSON.parse(String(init.body)))
-        activeLobby = { ...activeLobby, queue: expected }
-        return json(activeLobby)
-      }
-      throw Error(url)
-    }))
     render(<App/>)
-    await screen.findAllByRole('radio')
-    expect(screen.getByRole<HTMLInputElement>('radio', { checked: true }).value).toBe(expected)
+    await screen.findByRole('heading', { name: 'Ritmo da partida' })
+    expect(checked()).toBe(expected)
+    expect(screen.queryByLabelText('Jogo')).toBeNull()
     fireEvent.click(screen.getByRole('radio', { name: /3 \+ 2/ }))
+    expect(checked()).toBe('3+2')
     fireEvent.click(screen.getByRole('link', { name: 'Catálogo' }))
+    await screen.findByRole('heading', { name: 'Catálogo de jogos' })
     fireEvent.click(screen.getByRole('link', { name: 'Lobby' }))
-    await screen.findAllByRole('radio')
-    expect(screen.getByRole<HTMLInputElement>('radio', { checked: true }).value).toBe(expected)
+    await screen.findByRole('heading', { name: 'Ritmo da partida' })
+    expect(checked()).toBe(expected)
     fireEvent.click(screen.getByRole('button', { name: 'Buscar partida' }))
-    await screen.findByRole('heading', { name: /Procurando adversário/ })
-    expect(posts).toEqual([{ rhythm: expected }])
+    await screen.findByText('Procurando adversário…')
+    expect(lobbyApi.sent).toEqual([`POST /api/lobby/queue {"game":"damas","mode":"${expected}"}`])
   })
 
-  it('retoma o convite após login, envia a trajetória completa e recupera o resultado na reconexão', async () => {
-    history.replaceState(null, '', '/invite/ABC')
-    let activeLobby = lobby, current = match
-    const sent: unknown[] = []
-    const fetcher = vi.fn(async (url: string, init: RequestInit) => {
-      if (init.method !== 'GET') expect(new Headers(init.headers).get('X-Monteverso')).toBe('1')
-      if (url === '/api/accounts/me') return new Response(null, { status: 401 })
-      if (url === '/api/accounts/login') return json(user)
-      if (url === '/api/lobby') return json(activeLobby)
-      if (url === '/api/lobby/invites/ABC') return json({ host: 'Rui', hostAvatarUrl: null, rhythm: { id: '5+3', minutes: 5, increment: 3, category: 'Blitz' }, expiresAt: '2026-01-02T00:00:00Z', own: false })
-      if (url === '/api/lobby/invites/ABC/accept') { activeLobby = { ...lobby, matchId: match.id }; return json(activeLobby) }
-      if (url === '/api/matches/mesa') return json(current)
-      if (url === '/api/matches/mesa/moves') {
-        sent.push(JSON.parse(String(init.body)))
-        current = { ...match, version: 4, legalMoves: [], whiteToMove: false, moves: [{ path: [40, 26, 8], capture: true }] }
-        return json(current)
-      }
-      throw Error(url)
+  it('pede a confirmação da partida encontrada na fila e volta ao lobby quando o jogador recusa', async () => {
+    const proposal = room({ mode: '3+2', code: null, host: false, proposal: true, members: [], count: 2, checkDeadline: future(20) })
+    const lobbyApi = stubLobby({ ...lobby, queue: ticket('3+2'), room: proposal }, {
+      'POST /api/lobby/ready': current => ({ ...current, room: { ...current.room!, ready: true, readyCount: 1 } }),
+      'POST /api/lobby/decline': () => lobby,
     })
-    vi.stubGlobal('fetch', fetcher)
+    history.replaceState(null, '', '/lobby')
+    render(<App/>)
+    const check = await screen.findByRole('region', { name: 'Confirme para começar.' })
+    expect(within(check).getByText('Partida encontrada')).toBeTruthy()
+    expect(within(check).getByText('Damas · 3 + 2. 0 de 2 confirmados.')).toBeTruthy()
+    expect(within(check).getByRole('timer').getAttribute('aria-label')).toMatch(/^(19|20) segundos para confirmar$/)
+    expect(screen.queryByText('Procurando adversário…')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Sua sala' })).toBeNull()
+    expect(checked()).toBe('3+2')
+    expect(modes().disabled).toBe(true)
+
+    fireEvent.click(within(check).getByRole('button', { name: 'Confirmar' }))
+    expect(await within(check).findByRole('heading', { name: 'Aguardando confirmações…' })).toBeTruthy()
+    expect(within(check).getByText('Damas · 3 + 2. 1 de 2 confirmados.')).toBeTruthy()
+    expect(within(check).queryByRole('button', { name: 'Confirmar' })).toBeNull()
+
+    fireEvent.click(within(check).getByRole('button', { name: 'Recusar' }))
+    await waitFor(() => expect(screen.queryByRole('timer')).toBeNull())
+    expect(location.pathname).toBe('/lobby')
+    expect(modes().disabled).toBe(false)
+    expect(checked()).toBe('5+0')
+    expect(lobbyApi.sent).toEqual(['POST /api/lobby/ready', 'POST /api/lobby/decline'])
+  })
+
+  it('relê o lobby quando o prazo de confirmação acaba', async () => {
+    let reads = 0
+    const expired = { ...lobby, queue: ticket(), room: room({ code: null, host: false, proposal: true, members: [], count: 2, checkDeadline: future(-1) }) }
+    serve(async url => {
+      if (url === '/api/accounts/me') return json(user)
+      if (url === '/api/lobby') return json(++reads === 1 ? expired : { ...lobby, queue: ticket() })
+      throw Error('sem resposta')
+    })
+    history.replaceState(null, '', '/lobby')
+    render(<App/>)
+    expect(await screen.findByText('Procurando adversário…')).toBeTruthy()
+    expect(reads).toBeGreaterThanOrEqual(2)
+    expect(screen.queryByRole('timer')).toBeNull()
+  })
+
+  it('cria uma sala privada, copia o link e abre a mesa quando todos confirmam o início', async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('negado'))
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const withRui = room({ mode: '3+0', members: [member('user', 'Lia', { host: true }), member('rui', 'Rui')], count: 2 })
+    const lobbyApi = stubLobby(lobby, {
+      'POST /api/lobby/rooms': (_, sent) => ({ ...lobby, room: room({ game: sent.game, mode: sent.mode, capacity: sent.seats, public: sent.public }) }),
+      'POST /api/lobby/room/start': current => ({ ...current, room: { ...current.room!, checkDeadline: future(60) } }),
+      'POST /api/lobby/ready': current => ({ ...current, room: {
+        ...current.room!, ready: true, readyCount: 1, members: current.room!.members.map(m => m.id === 'user' ? { ...m, ready: true } : m),
+      } }),
+    }, toMatch)
+    history.replaceState(null, '', '/lobby')
+    render(<App/>)
+    fireEvent.click(await screen.findByRole('radio', { name: /3 \+ 0/ }))
+    expect(categoryText()).toBe('Categoria: Blitz. Cada categoria tem sua própria classificação.')
+    fireEvent.click(screen.getByRole('button', { name: 'Criar sala' }))
+
+    const panel = await screen.findByRole('region', { name: 'Sua sala' })
+    expect(within(panel).getByText('Sala privada · Damas · 3 + 0')).toBeTruthy()
+    expect(within(panel).getByText('Compartilhe o link. A partida pode começar com 2 jogadores.')).toBeTruthy()
+    const link = within(panel).getByLabelText<HTMLInputElement>('Link da sala')
+    expect(link.value).toBe(`${location.origin}/invite/XYZ`)
+    expect(link.readOnly).toBe(true)
+    expect(within(panel).getByText('1 de 2')).toBeTruthy()
+    expect(within(panel).getAllByText('Lugar livre')).toHaveLength(1)
+    expect(within(panel).getByText('Anfitrião').closest('li')!.textContent).toContain('Lia')
+    expect(within(panel).getByRole<HTMLButtonElement>('button', { name: 'Iniciar partida' }).disabled).toBe(true)
+    expect(modes().disabled).toBe(true)
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Copiar' }))
+    expect(await screen.findByText('Link copiado.')).toBeTruthy()
+    expect(writeText).toHaveBeenCalledWith(`${location.origin}/invite/XYZ`)
+    fireEvent.click(within(panel).getByRole('button', { name: 'Copiar' }))
+    expect(await screen.findByText('Não foi possível copiar. Selecione e copie o link do convite.')).toBeTruthy()
+
+    lobbyApi.set({ ...lobby, room: withRui })
+    await refresh()
+    expect(await within(panel).findByText('Inicie a partida quando todos estiverem na sala.')).toBeTruthy()
+    expect(within(panel).getByText('2 de 2')).toBeTruthy()
+    expect(within(panel).queryByText('Lugar livre')).toBeNull()
+    expect(within(panel).getByRole('link', { name: 'Rui' }).getAttribute('href')).toBe('/player/rui')
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Iniciar partida' }))
+    const check = await screen.findByRole('region', { name: 'Confirme para começar.' })
+    expect(within(check).getByText('Início da partida')).toBeTruthy()
+    expect(within(check).getByRole('button', { name: 'Cancelar início' })).toBeTruthy()
+    expect(within(panel).getByRole<HTMLButtonElement>('button', { name: 'Iniciar partida' }).disabled).toBe(true)
+    expect(within(panel).queryByText('Pronto')).toBeNull()
+
+    fireEvent.click(within(check).getByRole('button', { name: 'Confirmar' }))
+    expect(await within(check).findByText('Damas · 3 + 0. 1 de 2 confirmados.')).toBeTruthy()
+    expect(within(panel).getByText('Pronto').closest('li')!.textContent).toContain('Lia')
+
+    lobbyApi.set({ ...lobby, matchId: 'mesa' })
+    await refresh()
+    await waitFor(() => expect(location.pathname).toBe('/match/mesa'))
+    expect(await screen.findByRole('group', { name: /64 casas/ })).toBeTruthy()
+    expect(lobbyApi.sent).toEqual([
+      'POST /api/lobby/rooms {"game":"damas","mode":"3+0","seats":2,"public":false}', 'POST /api/lobby/room/start', 'POST /api/lobby/ready',
+    ])
+  })
+
+  it('troca de jogo, escolhe os lugares e cria uma sala pública para vários jogadores', async () => {
+    catalog = () => json([damas, leilao])
+    const lobbyApi = stubLobby(lobby, {
+      'POST /api/lobby/rooms': (_, sent) => ({ ...lobby, room: room({ game: sent.game, mode: sent.mode, capacity: sent.seats, public: sent.public, minSeats: 3 }) }),
+      'DELETE /api/lobby/room': () => lobby,
+      'POST /api/lobby/queue': (_, sent) => ({ ...lobby, queue: ticket(sent.mode, sent.game) }),
+    })
+    history.replaceState(null, '', '/lobby')
+    render(<App/>)
+    const select = await screen.findByLabelText<HTMLSelectElement>('Jogo')
+    expect([...select.options].map(o => [o.value, o.textContent])).toEqual([['damas', 'Damas'], ['leilao', 'Leilão']])
+    expect(select.value).toBe('damas')
+
+    fireEvent.change(select, { target: { value: 'leilao' } })
+    expect(await screen.findByRole('heading', { name: 'Formato da partida' })).toBeTruthy()
+    expect(screen.getByText('Leilão / Online')).toBeTruthy()
+    expect(screen.getAllByRole<HTMLInputElement>('radio').map(r => r.value)).toEqual(['padrao'])
+    expect(checked()).toBe('padrao')
+    expect(screen.getByRole('radio', { name: /Padrão/ })).toBeTruthy()
+    expect(categoryText()).toBeNull()
+    expect(screen.getByText('Entre na fila para jogar contra outras pessoas em Leilão · Padrão.')).toBeTruthy()
+    const seats = screen.getByLabelText<HTMLSelectElement>('Lugares')
+    expect([...seats.options].map(o => o.textContent)).toEqual(['3 jogadores', '4 jogadores', '5 jogadores'])
+    expect(seats.value).toBe('5')
+
+    fireEvent.change(seats, { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Sala pública/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar sala' }))
+    const panel = await screen.findByRole('region', { name: 'Sua sala' })
+    expect(within(panel).getByText('Sala pública · Leilão · Padrão')).toBeTruthy()
+    expect(within(panel).getByText('1 de 4')).toBeTruthy()
+    expect(within(panel).getAllByText('Lugar livre')).toHaveLength(3)
+    expect(within(panel).getByText('Compartilhe o link. A partida pode começar com 3 jogadores.')).toBeTruthy()
+    expect(screen.getByLabelText<HTMLSelectElement>('Jogo').disabled).toBe(true)
+    expect(screen.getByLabelText<HTMLSelectElement>('Lugares').disabled).toBe(true)
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Fechar sala' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Sua sala' })).toBeNull())
+    expect(screen.getByLabelText<HTMLSelectElement>('Jogo').value).toBe('leilao')
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar partida' }))
+    expect(await screen.findByRole('heading', { name: 'Procurando jogadores…' })).toBeTruthy()
+    expect(screen.getByText('Fila Leilão · Padrão. Mantenha esta página aberta; a mesa abrirá automaticamente.')).toBeTruthy()
+    expect(lobbyApi.sent).toEqual([
+      'POST /api/lobby/rooms {"game":"leilao","mode":"padrao","seats":4,"public":true}',
+      'DELETE /api/lobby/room',
+      'POST /api/lobby/queue {"game":"leilao","mode":"padrao"}',
+    ])
+  })
+
+  it('lista no catálogo só os jogos deste site, com as regras e o atalho para o lobby de cada um', async () => {
+    catalog = () => json([damas, xadrez, leilao])
+    stubLobby(lobby)
+    history.replaceState(null, '', '/catalog')
+    render(<App/>)
+    expect(await screen.findByText('02 jogos')).toBeTruthy()
+    expect(screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['Damas', 'Leilão', 'Antes da primeira partida'])
+    expect(screen.getByText('ESTRATÉGIA')).toBeTruthy()
+    expect(screen.getByText('LEILÃO')).toBeTruthy()
+    expect(screen.queryByText('Xadrez')).toBeNull()
+    const rules = screen.getByRole('heading', { name: 'Antes da primeira partida' }).parentElement!
+    expect([...rules.querySelectorAll('p')].map(p => p.textContent)).toEqual([expect.stringMatching(/^Em Damas, a captura é obrigatória/)])
+    const links = screen.getAllByRole('link', { name: 'Entrar no lobby' })
+    expect(links.map(l => l.getAttribute('href'))).toEqual(['/lobby?game=damas', '/lobby?game=leilao'])
+
+    fireEvent.click(links[1])
+    expect(await screen.findByRole('heading', { name: 'Formato da partida' })).toBeTruthy()
+    expect(location.pathname + location.search).toBe('/lobby?game=leilao')
+    expect(screen.getByLabelText<HTMLSelectElement>('Jogo').value).toBe('leilao')
+  })
+
+  it('mostra a falha do catálogo e tenta de novo', async () => {
+    let attempts = 0
+    catalog = () => ++attempts === 1 ? problem(503, 'Indisponível', 'Catálogo indisponível.') : json([damas])
+    // Without the real-time link no other read of the catalog happens; only the button can retry.
+    hub.start.mockImplementationOnce(() => new Promise<void>(() => {}))
+    stubLobby(lobby)
+    history.replaceState(null, '', '/catalog')
+    render(<App/>)
+    expect((await screen.findByRole('alert')).textContent).toContain('Catálogo indisponível.')
+    expect(attempts).toBe(1)
+    expect(screen.queryByText(/\d+ jogos?$/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }))
+    expect(await screen.findByText('01 jogo')).toBeTruthy()
+    expect(screen.queryByText(/Catálogo indisponível/)).toBeNull()
+    expect(attempts).toBe(2)
+  })
+
+  it('lista as salas públicas do jogo escolhido e entra numa delas', async () => {
+    catalog = () => json([damas, leilao])
+    publicRooms = [
+      { code: 'RUI', game: 'damas', mode: '10+5', host: 'Rui', hostAvatarUrl: null, count: 1, capacity: 2, createdAt: '2026-01-01T00:00:00Z' },
+      { code: 'CRI', game: 'leilao', mode: 'padrao', host: 'Cris', hostAvatarUrl: null, count: 2, capacity: 5, createdAt: '2026-01-01T00:00:00Z' },
+    ]
+    const joined = room({
+      code: 'RUI', mode: '10+5', host: false, public: true, members: [member('rui', 'Rui', { host: true }), member('user', 'Lia')], count: 2,
+    })
+    const lobbyApi = stubLobby(lobby, {
+      'POST /api/lobby/rooms/RUI/join': () => ({ ...lobby, room: joined }),
+      'POST /api/lobby/decline': () => lobby,
+    })
+    history.replaceState(null, '', '/lobby')
+    render(<App/>)
+    const open = () => screen.getByRole('region', { name: 'Mesas abertas' })
+    expect(await screen.findByText('Sala de Rui')).toBeTruthy()
+    expect(within(open()).getByText('10 + 5 · 1 de 2 jogadores')).toBeTruthy()
+    expect(within(open()).queryByText('Sala de Cris')).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('Jogo'), { target: { value: 'leilao' } })
+    expect(within(open()).queryByText('Sala de Rui')).toBeNull()
+    expect(await within(open()).findByText('Sala de Cris')).toBeTruthy()
+    expect(within(open()).getByText('Padrão · 2 de 5 jogadores')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Jogo'), { target: { value: 'damas' } })
+    await within(open()).findByText('Sala de Rui')
+    fireEvent.click(within(open()).getByRole('button', { name: 'Entrar' }))
+    const panel = await screen.findByRole('region', { name: 'Sala de Rui' })
+    expect(within(panel).getByText('Sala pública · Damas · 10 + 5')).toBeTruthy()
+    expect(within(panel).getByText('O anfitrião inicia a partida; quando ele iniciar, confirme para começar.')).toBeTruthy()
+    expect(within(panel).getByText('Anfitrião').closest('li')!.textContent).toContain('Rui')
+    expect(within(panel).queryByRole('button', { name: 'Iniciar partida' })).toBeNull()
+    expect(within(panel).getByRole('button', { name: 'Sair da sala' })).toBeTruthy()
+    await waitFor(() => expect(within(open()).queryByText('Sala de Rui')).toBeNull())
+
+    lobbyApi.set({ ...lobby, room: { ...joined, checkDeadline: future(60) } })
+    await refresh()
+    const check = await screen.findByRole('region', { name: 'Confirme para começar.' })
+    expect(within(check).getByText('Início da partida')).toBeTruthy()
+    fireEvent.click(within(check).getByRole('button', { name: 'Recusar e sair' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Sala de Rui' })).toBeNull())
+    expect(location.pathname).toBe('/lobby')
+    expect(lobbyApi.sent).toEqual(['POST /api/lobby/rooms/RUI/join', 'POST /api/lobby/decline'])
+  })
+})
+
+describe('convites', () => {
+  const details = (extra: Partial<RoomDetails> = {}): RoomDetails => ({
+    code: 'ABC', game: 'damas', mode: '5+3', capacity: 2, public: false, host: 'Rui', hostAvatarUrl: null,
+    members: [member('rui', 'Rui', { host: true })], expiresAt: '2026-01-02T00:00:00Z', own: false, joined: false, checking: false, ...extra,
+  })
+  const facts = () => [...screen.getByText('Quem convida').closest('dl')!.querySelectorAll(':scope > div')].map(row => row.textContent)
+  const notices = () => [...document.querySelectorAll('.invite-detail .notice')].map(n => n.textContent)
+
+  it('retoma o convite após o login, entra na sala e joga quando o anfitrião inicia a partida', async () => {
+    history.replaceState(null, '', '/invite/ABC')
+    let signedIn = false, current = lobby
+    let table: Match = { ...match, mode: '5+3', modeName: '5 + 3', version: 0 }
+    const sent: string[] = [], bodies: unknown[] = []
+    const inRoom = room({ code: 'ABC', mode: '5+3', host: false, members: [member('rui', 'Rui', { host: true }), member('user', 'Lia')], count: 2 })
+    serve(async (url, init) => {
+      if (url === '/api/accounts/me') return signedIn ? json(user) : new Response(null, { status: 401 })
+      if (init.method === 'POST') sent.push(url)
+      if (url === '/api/accounts/login') { signedIn = true; return json(user) }
+      if (url === '/api/lobby') return json(current)
+      if (url === '/api/lobby/rooms/ABC') return json(details(current.room ? { joined: true, members: current.room.members } : {}))
+      if (url === '/api/lobby/rooms/ABC/join') { current = { ...lobby, room: inRoom }; return json(current) }
+      if (url === '/api/lobby/ready') { current = { ...lobby, matchId: 'mesa' }; return json(current) }
+      if (url === '/api/matches/mesa/actions') {
+        bodies.push(body(init))
+        table = update(table, { 0: { awaited: false }, 1: { awaited: true } }, {
+          state: { board: boardWith({ 8: 'w' }), whiteToMove: false, legalMoves: [], moves: [{ path: [40, 26, 8], capture: true }] },
+        })
+        return json(table)
+      }
+      if (url === '/api/matches/mesa') return json(table)
+      throw Error('sem resposta')
+    })
     render(<App/>)
     fireEvent.change(await screen.findByLabelText('Email'), { target: { value: user.email } })
     fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-de-teste' } })
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
-    const accept = await screen.findByRole<HTMLButtonElement>('button', { name: 'Aceitar convite' })
-    const facts = screen.getByText('Quem convida').closest('dl')!
-    expect([...facts.querySelectorAll('div')].map(row => row.textContent)).toEqual([
-      'Quem convidaRRui', 'JogoDamas', 'CategoriaBlitz', 'Ritmo5 + 35 min por jogador · +3 s por lance',
-    ])
+
+    const enter = await screen.findByRole<HTMLButtonElement>('button', { name: 'Entrar na sala' })
+    expect(location.pathname).toBe('/invite/ABC')
+    expect(screen.getByText('Mesa privada')).toBeTruthy()
+    await waitFor(() => expect(facts()).toEqual([
+      'Quem convidaRRui', 'JogoDamas', 'CategoriaBlitz', 'Ritmo5 + 35 min por jogador · +3 s por lance', 'Jogadores1 de 2',
+    ]))
+    expect(screen.getByText(/O link vale até/)).toBeTruthy()
     expect(screen.queryByText(/ABC/)).toBeNull()
-    await waitFor(() => expect(accept.disabled).toBe(false))
-    fireEvent.click(accept)
+    expect(notices()).toEqual([])
+    await waitFor(() => expect(enter.disabled).toBe(false))
+
+    fireEvent.click(enter)
+    const panel = await screen.findByRole('region', { name: 'Sala de Rui' })
+    expect(location.pathname).toBe('/lobby')
+    expect(within(panel).getByText('Sala privada · Damas · 5 + 3')).toBeTruthy()
+    expect(within(panel).getByText('O anfitrião inicia a partida; quando ele iniciar, confirme para começar.')).toBeTruthy()
+
+    current = { ...lobby, room: { ...inRoom, checkDeadline: future(60) } }
+    await refresh()
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Confirme para começar.' })).getByRole('button', { name: 'Confirmar' }))
     const grid = await screen.findByRole('group', { name: /64 casas/ })
     expect(location.pathname).toBe('/match/mesa')
     expect(within(grid).getAllByRole('button')).toHaveLength(64)
+    expect(within(grid).getAllByRole('button', { name: /pode mover/ }).map(b => b.getAttribute('aria-label'))).toEqual(['a3, pedra branca, pode mover'])
+
     fireEvent.click(within(grid).getByRole('button', { name: /^a3,/ }))
     fireEvent.click(within(grid).getByRole('button', { name: /^c5,/ }))
-    expect(sent).toHaveLength(0)
-    expect(within(grid).getAllByRole('button', { name: /destino disponível/ })).toHaveLength(2)
+    expect(bodies).toHaveLength(0)
+    expect(within(grid).getAllByRole('button', { name: /destino disponível/ }).map(b => b.getAttribute('aria-label')!.slice(0, 2))).toEqual(['a7', 'e7'])
     fireEvent.click(within(grid).getByRole('button', { name: /^a7,/ }))
-    await screen.findByText('Vez do adversário.')
-    expect(sent).toEqual([{ path: [40, 26, 8], version: 3 }])
-    expect(within(grid).getByRole('button', { name: /^a7,.*último lance/ })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Vez do adversário.' })).toBeTruthy()
+    expect(bodies).toEqual([{ action: { path: [40, 26, 8] }, version: 0 }])
+    expect(within(grid).getByRole('button', { name: 'a7, pedra branca, último lance' })).toBeTruthy()
     expect(within(screen.getByRole('region', { name: 'Lances' })).getByText('a3xc5xa7')).toBeTruthy()
-    current = { ...current, result: 'white', version: 5, reason: 'resignation', score: { white: 1.5, black: 0.5 } }
+
+    table = finished(table, [{ outcome: 'win', place: 1, score: 1.5 }, { outcome: 'loss', place: 2, score: 0.5 }])
     act(() => hub.onreconnected.mock.calls[0][0]())
-    const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByRole('heading', { name: 'Vitória' })).toBeTruthy()
+    const dialog = await screen.findByRole('dialog', { name: 'Vitória' })
     expect(within(dialog).getByText('Desistência')).toBeTruthy()
-    expect(within(dialog).getByText('1,5')).toBeTruthy()
-    expect(within(dialog).getByText('0,5')).toBeTruthy()
+    expect([...dialog.querySelectorAll('.end-points strong')].map(s => s.textContent)).toEqual(['1,5', '0,5'])
+    expect([...dialog.querySelectorAll('.end-player small')].map(s => s.textContent)).toEqual(['Você', 'Pretas'])
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fechar' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.getByRole('heading', { name: 'Vitória' })).toBeTruthy()
+    expect(document.querySelector('.score-line strong')!.textContent).toBe('Lia 1,5 – 0,5 Rui')
     expect(sound.playSound.mock.calls.map(([name]) => name)).toEqual(['start', 'capture', 'end'])
-    expect(hub.on.mock.calls[0][0]).toBe('Refresh')
+    expect(sent).toEqual(['/api/accounts/login', '/api/lobby/rooms/ABC/join', '/api/lobby/ready', '/api/matches/mesa/actions'])
   })
 
-  it('avisa quando o convite expirou e não oferece aceitar', async () => {
+  it('avisa quando o convite expirou e não oferece entrar', async () => {
     history.replaceState(null, '', '/invite/VELHO')
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/accounts/me') return json(user)
-      if (url === '/api/lobby') return json(lobby)
-      if (url === '/api/lobby/invites/VELHO') return Response.json({ detail: 'Convite inválido, expirado ou já utilizado.' }, { status: 410 })
-      throw Error(url)
-    }))
+    stubLobby(lobby, {}, async url => {
+      if (url === '/api/lobby/rooms/VELHO') return problem(410, 'Convite expirado.', 'Convite inválido, expirado ou já utilizado.')
+      throw Error('sem resposta')
+    })
     render(<App/>)
-    await screen.findByText(/Convite inválido, expirado ou já utilizado/)
-    expect(screen.queryByRole('button', { name: 'Aceitar convite' })).toBeNull()
+    expect((await screen.findByRole('alert')).textContent).toContain('Convite inválido, expirado ou já utilizado.')
+    expect(screen.queryByRole('button', { name: 'Entrar na sala' })).toBeNull()
     expect(screen.queryByText('Quem convida')).toBeNull()
     expect(screen.queryByText(/VELHO/)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Voltar ao lobby' }).getAttribute('href')).toBe('/lobby')
   })
 
-  function stubTable(initial: Match, commands: Record<string, (current: Match) => Match>) {
-    let current = initial
-    const posts: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-      if (url === '/api/accounts/me') return json(user)
-      if (url === '/api/lobby') return json(lobby)
-      if (init.method === 'POST') {
-        posts.push(url)
-        current = commands[url](current)
-        return json(current)
-      }
-      if (url === `/api/matches/${current.id}`) return json(current)
-      if (url.startsWith('/api/matches/')) return json(tables[url])
-      throw Error(url)
-    }))
-    const tables: Record<string, Match> = {}
-    return { posts, tables, set: (next: Match) => { current = next } }
-  }
-  const refresh = () => act(() => hub.on.mock.calls.find(([event]) => event === 'Refresh')![1]())
+  const rui = member('rui', 'Rui', { host: true })
+  it.each<[string, Partial<Lobby>, Partial<RoomDetails>, string[], boolean | null, string]>([
+    ['da própria sala', { room: room({ code: 'ABC' }) },
+      { own: true, joined: true, host: 'Lia', members: [member('user', 'Lia', { host: true })] },
+      ['Esta é a sua sala. Compartilhe o link com outra pessoa.'], null, 'Ir para o lobby'],
+    ['de quem já está na sala', { room: room({ code: 'ABC', host: false }) },
+      { joined: true, members: [rui, member('user', 'Lia')] }, ['Você já está nesta sala.'], null, 'Ir para o lobby'],
+    ['de uma sala cheia', {}, { members: [rui, member('cris', 'Cris')] }, ['A sala está cheia.'], true, 'Voltar ao lobby'],
+    ['de uma sala confirmando o início', {}, { checking: true }, ['A sala está confirmando o início da partida.'], true, 'Voltar ao lobby'],
+    ['de quem está na fila', { queue: ticket() }, {}, ['Ao entrar, você sai da fila.'], false, 'Voltar ao lobby'],
+    ['de quem está em outra sala', { room: room() }, {}, ['Ao entrar, você sai da sua sala atual.'], false, 'Voltar ao lobby'],
+    ['de quem tem uma partida em andamento', { matchId: 'mesa' }, {},
+      ['Você já tem uma partida em andamento. Voltar à mesa'], true, 'Voltar ao lobby'],
+  ])('avisa no convite %s', async (_, state, extra, expected, disabled, back) => {
+    history.replaceState(null, '', '/invite/ABC')
+    stubLobby({ ...lobby, ...state }, {}, async url => {
+      if (url === '/api/lobby/rooms/ABC') return json(details(extra))
+      throw Error('sem resposta')
+    })
+    render(<App/>)
+    await screen.findByText('Quem convida')
+    await waitFor(() => expect(notices()).toEqual(expected))
+    const button = screen.queryByRole<HTMLButtonElement>('button', { name: 'Entrar na sala' })
+    if (disabled === null) expect(button).toBeNull()
+    else await waitFor(() => expect(button!.disabled).toBe(disabled))
+    expect(screen.getByRole('link', { name: back }).getAttribute('href')).toBe('/lobby')
+    expect(location.pathname).toBe('/invite/ABC')
+  })
 
-  it('recusa o empate, mostra quem caiu com o prazo de abandono e confirma antes de sair da mesa', async () => {
+  it('mostra o convite de uma sala pública de outro jogo com o formato e os lugares, e entra nela', async () => {
+    catalog = () => json([damas, leilao])
+    history.replaceState(null, '', '/invite/CRI')
+    const cris = member('cris', 'Cris', { host: true }), dani = member('dani', 'Dani')
+    const lobbyApi = stubLobby(lobby, {
+      'POST /api/lobby/rooms/CRI/join': () => ({ ...lobby, room: room({
+        code: 'CRI', game: 'leilao', mode: 'padrao', capacity: 5, public: true, host: false, minSeats: 3,
+        members: [cris, dani, member('user', 'Lia')], count: 3,
+      }) }),
+    }, async url => {
+      if (url === '/api/lobby/rooms/CRI') {
+        return json(details({ code: 'CRI', game: 'leilao', mode: 'padrao', capacity: 5, public: true, host: 'Cris', members: [cris, dani] }))
+      }
+      throw Error('sem resposta')
+    })
+    render(<App/>)
+    await screen.findByText('Quem convida')
+    await waitFor(() => expect(facts()).toEqual(['Quem convidaCCris', 'JogoLeilão', 'FormatoPadrãoSem relógio', 'Jogadores2 de 5']))
+    expect(screen.getByText('Sala pública')).toBeTruthy()
+    expect(screen.getByText('Ao entrar, você aguarda na sala até o anfitrião iniciar a partida.')).toBeTruthy()
+    expect(notices()).toEqual([])
+    const enter = screen.getByRole<HTMLButtonElement>('button', { name: 'Entrar na sala' })
+    await waitFor(() => expect(enter.disabled).toBe(false))
+
+    fireEvent.click(enter)
+    const panel = await screen.findByRole('region', { name: 'Sala de Cris' })
+    expect(location.pathname).toBe('/lobby')
+    expect(within(panel).getByText('Sala pública · Leilão · Padrão')).toBeTruthy()
+    expect(within(panel).getByText('3 de 5')).toBeTruthy()
+    expect(within(panel).getAllByText('Lugar livre')).toHaveLength(2)
+    expect(screen.getByLabelText<HTMLSelectElement>('Jogo').value).toBe('leilao')
+    expect(screen.getByLabelText<HTMLSelectElement>('Jogo').disabled).toBe(true)
+    expect(lobbyApi.sent).toEqual(['POST /api/lobby/rooms/CRI/join'])
+  })
+})
+
+describe('mesa de Damas', () => {
+  /** Rui's turn: Lia has no legal move. */
+  const waiting = (extra: Partial<Match> = {}): Match =>
+    update(match, { 0: { awaited: false }, 1: { awaited: true } }, { state: { ...state, whiteToMove: false, legalMoves: [] }, ...extra })
+  const seatNames = () => [...document.querySelectorAll('.seat-player strong')].map(s => s.textContent)
+  const seatDetails = () => [...document.querySelectorAll('.seat-player small')].map(s => s.textContent)
+
+  it('recusa e propõe empate, mostra quem caiu com o prazo de abandono e confirma antes de sair da mesa', async () => {
     history.replaceState(null, '', '/match/mesa')
-    const { posts } = stubTable({ ...match, whiteToMove: false, legalMoves: [], drawOfferedBy: 'black', blackOnline: false, abandonMs: 45000 }, {
-      '/api/matches/mesa/draw/decline': m => ({ ...m, version: 4, drawOfferedBy: null, drawDeclinedBy: 'white' }),
-      '/api/matches/mesa/resign': m => ({ ...m, version: 5, result: 'black', reason: 'Desistência' }),
+    const table = stubTable(update(waiting(), { 1: { online: false, abandonMs: 45000, drawOffered: true } }), {
+      '/api/matches/mesa/draw/decline': m => update(m, { 0: { drawDeclined: true }, 1: { drawOffered: false } }),
+      '/api/matches/mesa/draw': m => update(m, { 0: { drawOffered: true, drawDeclined: false } }),
+      '/api/matches/mesa/resign': m => finished(m, [{ outcome: 'loss', place: 2 }, { outcome: 'win', place: 1 }]),
     })
     render(<App/>)
     const offer = await screen.findByRole('group', { name: 'Rui propôs empate.' })
+    expect(screen.getByText('Mesa online / Estratégia')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Damas')
+    const pill = document.querySelector('.table-tools .pill')!
+    expect(pill.textContent).toBe('5 + 0')
+    expect(pill.querySelector('svg')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Vez do adversário.' })).toBeTruthy()
+    expect(screen.queryByText('Selecione uma peça disponível e toque na casa de destino.')).toBeNull()
+    expect(within(offer).getByText('Aceitar encerra a partida empatada; recusar mantém o jogo.')).toBeTruthy()
     expect(screen.getByText(/^Rui desconectou\. Se não voltar, você vence por abandono em 0:4\d\.$/)).toBeTruthy()
-    expect(document.querySelector('.presence.off')?.closest('.seat')?.textContent).toContain('Rui')
-    expect(document.querySelector('.presence.on')?.closest('.seat')?.textContent).toContain('Lia')
+    expect(seatNames()).toEqual(['Rui', 'Lia'])
+    expect(seatDetails()).toEqual(['Pretas · Offline', 'Brancas · Você · Online'])
+    const surface = within(screen.getByRole('region', { name: 'Mesa' }))
+    expect(surface.getByRole('link', { name: 'Rui' }).getAttribute('href')).toBe('/player/rui')
+    expect(surface.queryByRole('link', { name: 'Lia' })).toBeNull()
+
     fireEvent.click(within(offer).getByRole('button', { name: 'Recusar' }))
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Rui propôs empate.' })).toBeNull())
-    expect(posts).toEqual(['/api/matches/mesa/draw/decline'])
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Propor empate' }).disabled).toBe(false)
+    const propose = screen.getByRole<HTMLButtonElement>('button', { name: 'Propor empate' })
+    expect(propose.disabled).toBe(false)
+    expect(screen.queryByText(/recusou o empate/)).toBeNull()
+
+    fireEvent.click(propose)
+    expect(screen.getByText('Propor empate?')).toBeTruthy()
+    expect(screen.getByText('A partida termina empatada se o adversário aceitar.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    expect(await screen.findByText('Sua proposta de empate aguarda resposta.')).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Propor empate' }).disabled).toBe(true)
+
+    table.set(update(table.get(), { 0: { drawOffered: false }, 1: { drawDeclined: true } }))
+    await refresh()
+    expect(await screen.findByText('Rui recusou o empate.')).toBeTruthy()
+    expect(screen.queryByText('Sua proposta de empate aguarda resposta.')).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Propor empate' }).disabled).toBe(true)
 
     const unload = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(unload)
     expect(unload.defaultPrevented).toBe(true)
     fireEvent.click(screen.getByRole('link', { name: 'Lobby' }))
     let dialog = await screen.findByRole('dialog', { name: 'Sair da partida?' })
-    expect(within(dialog).getByText(/contará como derrota/)).toBeTruthy()
+    expect(within(dialog).getByText('Sair agora encerrará a partida e contará como derrota por desistência.')).toBeTruthy()
     expect(location.pathname).toBe('/match/mesa')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar na partida' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -255,252 +759,145 @@ describe('mesa e sessão', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Lobby' }))
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Sair da partida?' })).getByRole('button', { name: 'Sair da partida' }))
     await waitFor(() => expect(location.pathname).toBe('/lobby'))
-    expect(posts).toEqual(['/api/matches/mesa/draw/decline', '/api/matches/mesa/resign'])
+    expect(table.posts).toEqual(['/api/matches/mesa/draw/decline', '/api/matches/mesa/draw', '/api/matches/mesa/resign'])
+    const after = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(after)
+    expect(after.defaultPrevented).toBe(false)
   })
 
-  it('troca a categoria do ranking e não oferece configurações a uma conta comum', async () => {
-    history.replaceState(null, '', '/ranking')
-    const board = { season, game: 'Damas', categories: ['Blitz', 'Rápidas'], hasNext: false }
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/accounts/me') return json(user)
-      if (url === '/api/lobby') return json(lobby)
-      if (url === '/api/ranking?category=Blitz&page=1') return json({ ...board,
-        items: [{ position: 1, id: 'rui', name: 'Rui', avatarUrl: null, rank }] })
-      if (url === '/api/ranking?category=R%C3%A1pidas&page=1') return json({ ...board, items: [] })
-      throw Error(url)
-    }))
-    render(<App/>)
-    expect((await screen.findByRole('link', { name: 'Rui' })).getAttribute('href')).toBe('/player/rui')
-    expect(screen.getByText('45 PDL')).toBeTruthy()
-    expect(screen.queryByRole('link', { name: 'Configurações da temporada' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Rápidas' }))
-    expect(await screen.findByText(/Ainda não há jogadores classificados/)).toBeTruthy()
-    expect(screen.queryByText('45 PDL')).toBeNull()
-  })
-
-  it('repete a página que falhou, reinicia na primeira por categoria e ignora resposta antiga', async () => {
-    history.replaceState(null, '', '/ranking')
-    const board = { season, game: 'Damas', categories: ['Blitz', 'Rápidas'], hasNext: false }
-    const player = { position: 1, id: 'rui', name: 'Rui', avatarUrl: null, rank }
-    let retry = false
-    let delayed = false
-    let finish!: (response: Response) => void
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/accounts/me') return json(user)
-      if (url === '/api/lobby') return json(lobby)
-      if (url === '/api/ranking?category=Blitz&page=1') return json({ ...board, hasNext: true, items: [player] })
-      if (url === '/api/ranking?category=Blitz&page=2') {
-        if (!retry) return problem(503, 'Indisponível', 'Ranking indisponível.')
-        if (delayed) return new Promise<Response>(resolve => { finish = resolve })
-        return json({ ...board, items: [{ ...player, position: 21, name: 'Isa',
-          rank: { ...rank, seriesWins: 1, seriesLosses: 1, pdl: null } }] })
-      }
-      if (url === '/api/ranking?category=R%C3%A1pidas&page=1') return json({ ...board, items: [] })
-      throw Error(url)
-    }))
-    render(<App/>)
-    const next = await screen.findByRole('button', { name: 'Próxima' })
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Anterior' }).disabled).toBe(true)
-    fireEvent.click(next)
-    await screen.findByText(/Ranking indisponível/)
-    retry = true
-    fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }))
-    await screen.findByText('21º')
-    expect(screen.getByText('MD3 · 1 × 1')).toBeTruthy()
-    expect(screen.queryByText(/PDL/)).toBeNull()
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Próxima' }).disabled).toBe(true)
-    delayed = true
-    act(() => window.dispatchEvent(new Event('focus')))
-    fireEvent.click(screen.getByRole('button', { name: 'Rápidas' }))
-    await screen.findByText(/classificados em Rápidas/)
-    await act(async () => finish(json({ ...board, items: [player] })))
-    expect(screen.queryByRole('link', { name: 'Rui' })).toBeNull()
-    expect(screen.queryByRole('navigation', { name: 'Paginação do ranking' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Rápidas' }).getAttribute('aria-pressed')).toBe('true')
-  })
-
-  it('não consulta nem permite administrar temporadas abrindo a URL sem permissão', async () => {
-    history.replaceState(null, '', '/settings')
-    const fetcher = vi.fn(async (url: string) => url.endsWith('/me') ? json(user) : json(lobby))
-    vi.stubGlobal('fetch', fetcher)
-    render(<App/>)
-    await screen.findByRole('heading', { name: 'Caminho não encontrado.' })
-    expect(fetcher.mock.calls.some(([url]) => url.startsWith('/api/seasons'))).toBe(false)
-    expect(screen.queryByRole('button', { name: 'Iniciar temporada' })).toBeNull()
-  })
-
-  it('não sai da mesa se a rendição falhar e permite tentar novamente', async () => {
+  it('não sai da mesa se a desistência falhar e permite tentar novamente', async () => {
     history.replaceState(null, '', '/match/mesa')
     let attempts = 0
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    serve(async url => {
       if (url === '/api/accounts/me') return json(user)
       if (url === '/api/lobby') return json(lobby)
       if (url === '/api/matches/mesa') return json(match)
-      if (url === '/api/matches/mesa/resign') return ++attempts === 1 ?
-        problem(503, 'Indisponível', 'Não foi possível desistir.') : json({ ...match, version: 4, result: 'black' })
-      throw Error(url)
-    }))
+      if (url === '/api/matches/mesa/resign') return ++attempts < 3 ? problem(503, 'Indisponível', 'Não foi possível desistir.') :
+        json(finished(match, [{ outcome: 'loss', place: 2 }, { outcome: 'win', place: 1 }]))
+      throw Error('sem resposta')
+    })
     render(<App/>)
-    await screen.findByRole('group', { name: /64 casas/ })
+    expect(await screen.findByRole('heading', { name: 'Sua vez de jogar.' })).toBeTruthy()
+    expect(screen.getByText('Selecione uma peça disponível e toque na casa de destino.')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Desistir' }))
+    expect(screen.getByText('Desistir desta partida?')).toBeTruthy()
+    expect(screen.getByText('A vitória será do adversário.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    expect((await screen.findByText('Não foi possível desistir.')).closest('.Toastify__toast')).toBeTruthy()
+    expect(attempts).toBe(1)
+    expect(screen.getByRole('heading', { name: 'Sua vez de jogar.' })).toBeTruthy()
+    expect(screen.queryByText('Desistir desta partida?')).toBeNull()
+
     fireEvent.click(screen.getByRole('link', { name: 'Lobby' }))
     const dialog = await screen.findByRole('dialog', { name: 'Sair da partida?' })
-    const leave = within(dialog).getByRole('button', { name: 'Sair da partida' })
+    const leave = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Sair da partida' })
     fireEvent.click(leave)
-    await screen.findByText('Não foi possível desistir.')
+    await waitFor(() => expect(attempts).toBe(2))
+    await waitFor(() => expect(leave.disabled).toBe(false))
     expect(location.pathname).toBe('/match/mesa')
     expect(dialog.isConnected).toBe(true)
     expect(screen.queryByText(/PDL/)).toBeNull()
+
     fireEvent.click(leave)
     await waitFor(() => expect(location.pathname).toBe('/lobby'))
-    expect(attempts).toBe(2)
+    expect(attempts).toBe(3)
   })
 
   it('reabre o resultado em Campeão sem divisão e com a perda e a penalidade individuais', async () => {
     history.replaceState(null, '', '/match/mesa')
-    stubTable({ ...match, result: 'black', reason: 'Abandono por desconexão', legalMoves: [],
-      rating: { season: 3, rank: { ...rank, league: 'Campeão', division: null, pdl: 245, shields: 3 },
-        pdlChange: -45, abandoned: true } }, {})
+    stubTable(finished(match, [{ outcome: 'loss', place: 2, abandoned: true }, { outcome: 'win', place: 1 }], {
+      reason: 'Abandono por desconexão',
+      rating: { season: 3, rank: { ...rank, league: 'Campeão', division: null, pdl: 245, shields: 3 }, pdlChange: -45, abandoned: true },
+    }))
     render(<App/>)
-    await screen.findByText('Campeão')
+    expect(await screen.findByRole('heading', { name: 'Derrota' })).toBeTruthy()
+    expect(screen.getByText('Abandono por desconexão')).toBeTruthy()
+    expect(screen.getByText('Temporada 3 · Blitz')).toBeTruthy()
+    expect(screen.getByText('Campeão')).toBeTruthy()
     expect(screen.getByText('245 PDL')).toBeTruthy()
-    expect(screen.getByText('-45 PDL')).toBeTruthy()
+    expect(screen.getByText('-45 PDL').className).toBe('loss')
     expect(screen.getByText('Proteção contra rebaixamento: 3')).toBeTruthy()
     expect(screen.getByText('Penalidade por desconexão aplicada.')).toBeTruthy()
+    expect(screen.queryByText('Somente leitura')).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.querySelector('.score-line')).toBeNull()
   })
 
   it('durante a MD5 não exibe PDL nem patente no resultado de abandono', async () => {
     history.replaceState(null, '', '/match/mesa')
-    const table = stubTable(match, {})
+    const table = stubTable(match)
     render(<App/>)
     await screen.findByRole('group', { name: /64 casas/ })
-    table.set({ ...match, version: 4, result: 'black', reason: 'Abandono por desconexão', legalMoves: [],
-      rating: { season: 4, rank: { ...rank, league: null, division: null, games: 4, pdl: null },
-        pdlChange: null, abandoned: true } })
-    refresh()
-    const dialog = within(await screen.findByRole('dialog'))
+    table.set(finished(match, [{ outcome: 'loss', place: 2, abandoned: true }, { outcome: 'win', place: 1 }], {
+      reason: 'Abandono por desconexão',
+      rating: { season: 4, rank: { ...rank, league: null, division: null, games: 4, pdl: null }, pdlChange: null, abandoned: true },
+    }))
+    await refresh()
+    const dialog = within(await screen.findByRole('dialog', { name: 'Derrota' }))
+    expect(dialog.getByText('Abandono por desconexão')).toBeTruthy()
     expect(dialog.getByText('MD5 · 4 de 5')).toBeTruthy()
     expect(dialog.getByText('Penalidade por desconexão aplicada.')).toBeTruthy()
     expect(screen.queryByText(/PDL|Prata|Proteção contra rebaixamento/)).toBeNull()
+    expect(sound.playSound.mock.calls.map(([name]) => name)).toEqual(['end'])
   })
 
-  it('permite ao admin iniciar sem data de fim e programar a virada depois', async () => {
-    history.replaceState(null, '', '/ranking')
-    const commands: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-      if (url === '/api/accounts/me') return json({ ...user, isAdmin: true })
-      if (url === '/api/lobby') return json(lobby)
-      if (url.startsWith('/api/ranking?')) return json({ season: null, categories: [], items: [], hasNext: false })
-      if (url === '/api/seasons/current') return json({ season: null, today: '2026-12-15' })
-      commands.push(`${init.method} ${url}`)
-      if (url === '/api/seasons') return json(season)
-      if (url === '/api/seasons/1/end') return json({ ...season, ...JSON.parse(String(init.body)) })
-      throw Error(url)
-    }))
-    render(<App/>)
-    fireEvent.click(await screen.findByRole('link', { name: 'Configurações da temporada' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Iniciar temporada' }))
-    const date = await screen.findByLabelText<HTMLInputElement>('Último dia da temporada')
-    expect(date.min).toBe('2026-12-15')
-    fireEvent.change(date, { target: { value: '2027-01-31' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar data' }))
-    expect(await screen.findByText(/Fim em 31\/01\/2027/)).toBeTruthy()
-    expect(commands).toEqual(['POST /api/seasons', 'PUT /api/seasons/1/end'])
-  })
-
-  it('abre pelo nome do adversário o perfil público dele com o histórico, sem email', async () => {
+  it('pede revanche, aguarda o adversário e entra na nova mesa com as cores invertidas e a carência do relógio', async () => {
     history.replaceState(null, '', '/match/mesa')
-    const finished: Match = { ...match, legalMoves: [], result: 'black', reason: 'Desistência', score: { white: 0, black: 1 } }
-    const requested: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      requested.push(url)
-      if (url === '/api/accounts/me') return json(user)
-      if (url === '/api/lobby') return json(lobby)
-      if (url === '/api/matches/mesa') return json(finished)
-      if (url === '/api/players/rui') return json({ id: 'rui', name: 'Rui', avatarUrl: null, bannerUrl: null })
-      if (url === '/api/players/rui/ratings') return json({ season, game: 'Damas',
-        ranks: [{ ...rank, pdl: null, seriesWins: 1, seriesLosses: 0 }] })
-      if (url === '/api/players/user/ratings') return json({ season, game: 'Damas',
-        ranks: [{ ...rank, league: null, division: null, pdl: null, games: 2 }] })
-      if (url === '/api/matches/outra') return json({
-        ...finished, id: 'outra', whiteId: 'cris', whiteName: 'Cris', side: null, canRematch: false, result: 'draw',
-      })
-      if (url === '/api/players/rui/history?page=1') return json({ hasNext: true, items: [
-        { id: 'mesa', gameName: 'Damas', rhythm: '5+0', opponentId: 'user', opponent: 'Lia', opponentAvatarUrl: null, result: 'black', finishedAt: '2026-01-01T00:10:00Z', side: 'black' },
-        { id: 'outra', gameName: 'Damas', rhythm: '3+0', opponentId: 'cris', opponent: 'Cris', opponentAvatarUrl: null, result: 'draw', finishedAt: '2026-01-01T00:00:00Z', side: 'white' },
-      ] })
-      if (url.startsWith('/api/players/rui/history?')) return json({ items: [], hasNext: false })
-      if (url === '/api/players/user/history?page=1') return json({ hasNext: false, items: [
-        { id: 'mesa', gameName: 'Damas', rhythm: '5+0', opponentId: 'rui', opponent: 'Rui', opponentAvatarUrl: null, result: 'black', finishedAt: '2026-01-01T00:10:00Z', side: 'white' },
-      ] })
-      throw Error(url)
-    }))
-    render(<App/>)
-    await screen.findByText('Partida encerrada')
-    const seats = document.querySelectorAll('.seat')
-    expect(within(seats[1] as HTMLElement).queryByRole('link')).toBeNull()
-    fireEvent.click(within(seats[0] as HTMLElement).getByRole('link', { name: 'Rui' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Rui' })).toBeTruthy()
-    expect(location.pathname).toBe('/player/rui')
-    expect(screen.queryByRole('link', { name: 'Editar perfil' })).toBeNull()
-    expect(screen.queryByText(/@/)).toBeNull()
-    expect(await screen.findByText(/MD3 · 1 × 0/)).toBeTruthy()
-    expect(screen.queryByText(/PDL/)).toBeNull()
-    const matches = screen.getByRole('heading', { name: 'Histórico de partidas' }).closest('section')!
-    expect(await within(matches).findByRole('link', { name: 'Cris' })).toBeTruthy()
-    expect(within(matches).getByText(/^Damas · 5\+0/)).toBeTruthy()
-    expect(within(matches).getByText(/^Damas · 3\+0/)).toBeTruthy()
-    expect(within(matches).getByText('Vitória').className).toContain('history-result--victory')
-    expect(within(matches).getByText('Empate').className).toContain('history-result--draw')
-    fireEvent.click(within(matches).getByRole('button', { name: 'Próxima' }))
-    expect(await within(matches).findByText('Página 2')).toBeTruthy()
-    fireEvent.change(within(matches).getByLabelText('Jogo'), { target: { value: 'Damas' } })
-    fireEvent.change(within(matches).getByLabelText('Nome do adversário'), { target: { value: 'Cris' } })
-    const againstMe = within(matches).getByRole('button', { name: 'Contra mim' })
-    fireEvent.click(againstMe)
-    expect(againstMe.getAttribute('aria-pressed')).toBe('true')
-    expect(await within(matches).findByText('Nenhuma partida corresponde aos filtros.')).toBeTruthy()
-    expect(requested).toContain('/api/players/rui/history?page=1&game=Damas&search=Cris&againstMe=true')
-    fireEvent.click(againstMe)
-    fireEvent.change(within(matches).getByLabelText('Nome do adversário'), { target: { value: '' } })
-    fireEvent.change(within(matches).getByLabelText('Jogo'), { target: { value: '' } })
-    expect(requested).not.toContain('/api/matches/history')
-    fireEvent.click(await within(matches).findByRole('link', { name: 'Ver partida contra Cris' }))
-    expect(await screen.findByText('Somente leitura')).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Empate' })).toBeTruthy()
-    expect(within(screen.getByRole('region', { name: 'Mesa' })).getByRole('link', { name: 'Cris' }).getAttribute('href')).toBe('/player/cris')
-    expect(screen.queryByRole('button', { name: 'Revanche' })).toBeNull()
-    const board = screen.getByRole('group', { name: /Tabuleiro de damas/ })
-    expect(within(board).getAllByRole('button').every(cell => (cell as HTMLButtonElement).disabled)).toBe(true)
-    fireEvent.click(screen.getByRole('link', { name: 'Lia' }))
-    expect(await screen.findByRole('heading', { name: 'Meu perfil' })).toBeTruthy()
-    const mine = screen.getByRole('heading', { name: 'Histórico de partidas' }).closest('section')!
-    expect(await screen.findByText(/MD5 · 2 de 5/)).toBeTruthy()
-    expect(await within(mine).findByRole('link', { name: 'Ver partida contra Rui' })).toBeTruthy()
-    expect(within(mine).getByText('Derrota').className).toContain('history-result--defeat')
-    expect(within(mine).getByRole('link', { name: 'Rui' }).getAttribute('href')).toBe('/player/rui')
-    expect(within(mine).getByLabelText('Jogo')).toBeTruthy()
-    expect(within(mine).getByLabelText('Nome do adversário')).toBeTruthy()
-    expect(within(mine).queryByRole('button', { name: 'Contra mim' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Editar perfil' })).toBeTruthy()
-    expect(requested).not.toContain('/api/matches/history')
-  })
-
-  it('pede revanche, aguarda o adversário e entra na nova mesa com a carência do relógio', async () => {
-    history.replaceState(null, '', '/match/mesa')
-    const finished: Match = { ...match, legalMoves: [], result: 'black', reason: 'Abandono por desconexão', score: { white: 0, black: 1 }, canRematch: true }
-    const table = stubTable(finished, { '/api/matches/mesa/rematch': m => ({ ...m, version: 4, rematchBy: 'white' }) })
-    table.tables['/api/matches/nova'] = { ...match, id: 'nova', whiteId: 'rui', whiteName: 'Rui', blackId: 'user', blackName: 'Lia', side: 'black', legalMoves: [], graceMs: 5000 }
+    const ended = finished(match, [{ outcome: 'loss', place: 2, score: 0 }, { outcome: 'win', place: 1, score: 1 }],
+      { reason: 'Abandono por desconexão', canRematch: true })
+    const table = stubTable(ended, { '/api/matches/mesa/rematch': m => update(m, { 0: { rematch: true } }) })
+    table.tables['/api/matches/nova'] = {
+      ...match, id: 'nova', seat: 1, version: 0, graceMs: 5000, state: { ...state, legalMoves: [] },
+      seats: [seat(0, 'rui', 'Rui', { awaited: true }), seat(1, 'user', 'Lia')],
+    }
     render(<App/>)
     expect(await screen.findByText('Abandono por desconexão')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.querySelector('.score-line strong')!.textContent).toBe('Lia 0 – 1 Rui')
     fireEvent.click(screen.getByRole('button', { name: 'Revanche' }))
     expect(await screen.findByText('Revanche enviada. Aguardando Rui…')).toBeTruthy()
     expect(table.posts).toEqual(['/api/matches/mesa/rematch'])
-    table.set({ ...finished, version: 5, rematchId: 'nova', canRematch: false })
-    refresh()
+
+    table.set(update(table.get(), {}, { rematchId: 'nova', canRematch: false }))
+    await refresh()
     await waitFor(() => expect(location.pathname).toBe('/match/nova'))
     expect(await screen.findByText('O relógio começa em 5 s.')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Vez do adversário.' })).toBeTruthy()
+    expect(seatNames()).toEqual(['Rui', 'Lia'])
+    expect(seatDetails()).toEqual(['Brancas · Online', 'Pretas · Você · Online'])
+    expect(document.querySelector('.ranks')!.textContent).toBe('12345678')
+    expect(screen.getByLabelText('Tempo das pretas: 5:00')).toBeTruthy()
+    expect(screen.getByLabelText('Tempo das brancas: 5:00')).toBeTruthy()
     expect(document.querySelector('.clock.running')).toBeNull()
+    expect(sound.playSound.mock.calls.map(([name]) => name)).toEqual(['start'])
+  })
+
+  it('mostra a revanche pedida pelo adversário, bloqueia o aceite quando ele sai e recusa', async () => {
+    history.replaceState(null, '', '/match/mesa')
+    const ended = finished(match, [{ outcome: 'draw', place: 1, score: 0.5 }, { outcome: 'draw', place: 1, score: 0.5, rematch: true }],
+      { reason: 'agreement', canRematch: true })
+    const table = stubTable(ended, { '/api/matches/mesa/rematch/decline': m => update(m, {}, { rematchDeclined: true, canRematch: false }) })
+    const offer = () => screen.getByRole('group', { name: 'Rui quer revanche.' })
+    render(<App/>)
+    await screen.findByRole('group', { name: 'Rui quer revanche.' })
+    expect(screen.getByRole('heading', { name: 'Empate' })).toBeTruthy()
+    expect(screen.getByText('Empate por acordo')).toBeTruthy()
+    expect(document.querySelector('.score-line strong')!.textContent).toBe('Lia 0,5 – 0,5 Rui')
+    expect(within(offer()).getByText('As cores são invertidas na nova partida.')).toBeTruthy()
+    expect(within(offer()).getByRole<HTMLButtonElement>('button', { name: 'Aceitar' }).disabled).toBe(false)
+
+    table.set(update(table.get(), { 1: { online: false } }))
+    await refresh()
+    expect(await within(offer()).findByText('Rui saiu da mesa; a revanche só começa com os dois presentes.')).toBeTruthy()
+    expect(within(offer()).getByRole<HTMLButtonElement>('button', { name: 'Aceitar' }).disabled).toBe(true)
+    expect(within(offer()).getByRole<HTMLButtonElement>('button', { name: 'Recusar' }).disabled).toBe(false)
+
+    fireEvent.click(within(offer()).getByRole('button', { name: 'Recusar' }))
+    expect(await screen.findByText('Revanche recusada.')).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Rui quer revanche.' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Revanche' })).toBeNull()
+    expect(table.posts).toEqual(['/api/matches/mesa/rematch/decline'])
   })
 
   it('preserva o contêiner global ao fechar o modal durante o pedido de revanche', async () => {
@@ -508,7 +905,7 @@ describe('mesa e sessão', () => {
     let current = match
     let finish!: (response: Response) => void
     let attempts = 0
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    serve(async (url, init) => {
       if (url === '/api/accounts/me') return json(user)
       if (url === '/api/lobby') return json(lobby)
       if (url === '/api/matches/mesa/rematch' && init.method === 'POST') {
@@ -516,15 +913,18 @@ describe('mesa e sessão', () => {
         return new Promise<Response>(resolve => { finish = resolve })
       }
       if (url === '/api/matches/mesa') return json(current)
-      throw Error(url)
-    }))
+      throw Error('sem resposta')
+    })
     render(<App/>)
     await screen.findByRole('group', { name: /64 casas/ })
-    current = { ...match, version: 4, result: 'white', reason: 'resignation', canRematch: true,
-      rating: { season: 1, rank, pdlChange: 23, abandoned: false } }
-    refresh()
-    const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText('+23 PDL')).toBeTruthy()
+    current = finished(match, [{ outcome: 'win', place: 1, score: 1 }, { outcome: 'loss', place: 2, score: 0 }],
+      { canRematch: true, rating: { season: 1, rank, pdlChange: 23, abandoned: false } })
+    await refresh()
+    const dialog = await screen.findByRole('dialog', { name: 'Vitória' })
+    expect(within(dialog).getByText('+23 PDL').className).toBe('gain')
+    expect(within(dialog).getByText('Prata 3')).toBeTruthy()
+    expect(within(dialog).getByText('45 PDL')).toBeTruthy()
+    expect(within(dialog).queryByText(/Penalidade/)).toBeNull()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Revanche' }))
     const message = await within(dialog).findByText('Não foi possível pedir revanche.')
     expect(message.closest('.Toastify__toast')).toBeTruthy()
@@ -540,50 +940,440 @@ describe('mesa e sessão', () => {
     expect(expired.closest('.notification-layer')).toBe(layer)
     expect(expired.closest('dialog')).toBeNull()
     expect(screen.getByText('Não foi possível pedir revanche.').closest('.notification-layer')).toBe(layer)
+    expect(attempts).toBe(2)
   })
 
   it('esconde os relógios na partida sem limite de tempo', async () => {
     history.replaceState(null, '', '/match/mesa')
-    stubTable({ ...match, rhythm: 'sem-limite', whiteMs: 0, blackMs: 0 }, {})
+    stubTable({ ...match, mode: 'sem-limite', modeName: 'Sem limite', seats: match.seats.map(s => ({ ...s, clockMs: null })) })
     render(<App/>)
     await screen.findByRole('group', { name: /64 casas/ })
-    expect(screen.getByText('Sem limite')).toBeTruthy()
+    const pill = document.querySelector('.table-tools .pill')!
+    expect(pill.textContent).toBe('Sem limite')
+    expect(pill.querySelector('svg')).toBeNull()
     expect(document.querySelector('.clock')).toBeNull()
+    expect(document.querySelectorAll('.seat')).toHaveLength(2)
   })
 
+  it('mantém a situação da mesa de um jogo que esta versão do site não conhece', async () => {
+    catalog = () => json([damas, xadrez])
+    history.replaceState(null, '', '/match/mesa')
+    stubTable({ ...match, game: 'xadrez', gameName: 'Xadrez', state: {} })
+    render(<App/>)
+    expect((await screen.findByRole('alert')).textContent)
+      .toBe('Esta versão do site não sabe exibir a mesa de Xadrez. Atualize a página para carregar a versão mais recente.')
+    expect(screen.getByText('Mesa online')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Xadrez')
+    expect(screen.getByRole('heading', { name: 'Sua vez de jogar.' })).toBeTruthy()
+    expect(screen.queryByText('Selecione uma peça disponível e toque na casa de destino.')).toBeNull()
+    expect(document.querySelector('.seat')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Desistir' }))
+    expect(screen.getByText('A vitória será do adversário.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar' }))
+    expect(screen.queryByText('Desistir desta partida?')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Propor empate' })).toBeTruthy()
+  })
+})
+
+describe('mesa de um jogo com vários jogadores', () => {
+  const seatDetails = () => [...document.querySelectorAll('.seat-player small')].map(s => s.textContent)
+
+  it('mostra quem está na vez, quem caiu, envia a ação do jogo e sai da mesa por desistência sem encerrar a partida', async () => {
+    catalog = () => json([damas, leilao])
+    history.replaceState(null, '', '/match/leilao-1')
+    const table = stubTable(auctionMatch, {
+      '/api/matches/leilao-1/actions': m => update(m, {}),
+      '/api/matches/leilao-1/resign': m => update(m, { 0: { left: true, place: 4, outcome: 'loss' } }),
+    })
+    render(<App/>)
+    expect(await screen.findByRole('heading', { name: 'Vez de Rui e Cris.' })).toBeTruthy()
+    expect(screen.getByText('Mesa online / Leilão')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Leilão')
+    const pill = document.querySelector('.table-tools .pill')!
+    expect(pill.textContent).toBe('Padrão')
+    expect(pill.querySelector('svg')).toBeNull()
+    expect(screen.getByText(/^Cris desconectou\. Se não voltar, sai da partida por abandono em 0:[23]\d\.$/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Propor empate' })).toBeNull()
+    expect(document.querySelectorAll('.seat')).toHaveLength(4)
+    expect(document.querySelectorAll('.seat.active')).toHaveLength(2)
+    expect(document.querySelector('.seat-icon')).toBeNull()
+    expect(document.querySelector('.clock')).toBeNull()
+    expect(seatDetails()).toEqual(['Você · Online', 'Online', 'Offline', 'Online'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dar lance' }))
+    await waitFor(() => expect(table.bodies).toEqual([{ action: { bid: 1 }, version: 7 }]))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Desistir' }))
+    expect(screen.getByText('Você ficará em último lugar e a partida seguirá sem você.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Lobby' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Sair da partida?' })
+    expect(within(dialog).getByText('Sair agora contará como desistência: você ficará em último lugar e a partida seguirá sem você.')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sair da partida' }))
+    await waitFor(() => expect(location.pathname).toBe('/lobby'))
+    expect(table.posts).toEqual(['/api/matches/leilao-1/actions', '/api/matches/leilao-1/resign'])
+  })
+
+  it('ao fim mostra a classificação com os pontos e espera todos os presentes para a revanche', async () => {
+    catalog = () => json([damas, leilao])
+    history.replaceState(null, '', '/match/leilao-1')
+    const table = stubTable(auctionMatch, { '/api/matches/leilao-1/rematch': m => update(m, { 0: { rematch: true } }) })
+    render(<App/>)
+    await screen.findByRole('heading', { name: 'Vez de Rui e Cris.' })
+    table.set(finished(auctionMatch, [
+      { outcome: 'loss', place: 2, score: 12 }, { outcome: 'win', place: 1, score: 20, rematch: true },
+      { outcome: 'loss', place: 4, score: 0, left: true, abandoned: true }, { outcome: 'loss', place: 3, score: 7.5 },
+    ], { reason: 'Fim do leilão', canRematch: true }))
+    await refresh()
+    const dialog = await screen.findByRole('dialog', { name: '2º lugar' })
+    expect(within(dialog).getByText('Fim do leilão')).toBeTruthy()
+    expect([...dialog.querySelectorAll('.end-standing')].map(row => [
+      row.querySelector('.end-place')!.textContent, row.querySelector('.end-standing-name strong')!.textContent,
+      row.querySelector('.end-standing-points')!.textContent,
+    ])).toEqual([['1º', 'Rui', '20'], ['2º', 'Lia', '12'], ['3º', 'Dani', '7,5'], ['4º', 'Cris', '0']])
+    expect(dialog.querySelector('.end-players')).toBeNull()
+    expect(dialog.querySelector('.seat-icon')).toBeNull()
+    expect(within(dialog).getByRole('link', { name: 'Rui' }).getAttribute('href')).toBe('/player/rui')
+    expect(document.querySelector('.score-line strong')!.textContent).toBe('Lia 12 · Rui 20 · Cris 0 · Dani 7,5')
+    expect(document.querySelector('.move-panel h2')!.textContent).toBe('2º lugar')
+
+    const offer = within(within(dialog).getByRole('group', { name: 'Rui quer revanche.' }))
+    expect(offer.getByText('Cris saiu da mesa; a revanche só começa com todos presentes.')).toBeTruthy()
+    fireEvent.click(offer.getByRole('button', { name: 'Aceitar' }))
+    expect(await within(dialog).findByText('Revanche enviada. Aguardando Cris e Dani…')).toBeTruthy()
+    expect(table.posts).toEqual(['/api/matches/leilao-1/rematch'])
+    expect(sound.playSound.mock.calls.map(([name]) => name)).toEqual(['end'])
+  })
+
+  it('mostra a quem não jogou só o resultado, sem presença, revanche ou diálogo', async () => {
+    catalog = () => json([damas, leilao])
+    history.replaceState(null, '', '/match/leilao-1')
+    stubTable(finished({ ...auctionMatch, seat: null }, [
+      { outcome: 'loss', place: 3, score: 4 }, { outcome: 'win', place: 1, score: 20 },
+      { outcome: 'loss', place: 4, score: 0 }, { outcome: 'win', place: 1, score: 20 },
+    ], { reason: null, canRematch: true }))
+    render(<App/>)
+    expect(await screen.findByRole('heading', { name: 'Vitória de Rui e Dani' })).toBeTruthy()
+    expect(screen.getByText('Somente leitura')).toBeTruthy()
+    expect(screen.getByText('Resultado confirmado pelo servidor.')).toBeTruthy()
+    expect(document.querySelector('.score-line strong')!.textContent).toBe('Lia 4 · Rui 20 · Cris 0 · Dani 20')
+    expect(seatDetails()).toEqual(['', '', '', ''])
+    expect(within(screen.getByRole('region', { name: 'Mesa' })).getAllByRole('link').map(a => a.textContent)).toEqual(['Lia', 'Rui', 'Cris', 'Dani'])
+    expect(screen.queryByRole('button', { name: 'Revanche' })).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Dar lance' }).disabled).toBe(true)
+  })
+})
+
+describe('ranking', () => {
+  const standings = (items: Standings['items'] = [], extra: Partial<Standings> = {}): Standings =>
+    ({ season, game: 'damas', categories: damas.categories, hasNext: false, items, ...extra })
+  const row = (position: number, id: string, name: string, extra: Partial<Rank> = {}) => ({ position, id, name, avatarUrl: null, rank: { ...rank, ...extra } })
+  const pressed = (group: string) => within(screen.getByRole('group', { name: group })).getAllByRole('button')
+    .map(b => [b.textContent, b.getAttribute('aria-pressed')])
+
+  it('abre na primeira categoria jogável, troca de categoria e não oferece configurações a uma conta comum', async () => {
+    history.replaceState(null, '', '/ranking')
+    const fetcher = stubLobby(lobby, {}, async url => {
+      if (url === '/api/games/damas/ranking?category=Blitz&page=1') return json(standings([row(1, 'rui', 'Rui')]))
+      if (url === '/api/games/damas/ranking?category=R%C3%A1pidas&page=1') return json(standings())
+      throw Error('sem resposta')
+    }).fetcher
+    render(<App/>)
+    expect((await screen.findByRole('link', { name: 'Rui' })).getAttribute('href')).toBe('/player/rui')
+    expect(screen.getByRole('heading', { name: 'Damas · Temporada 1' })).toBeTruthy()
+    expect(screen.getByText('1º')).toBeTruthy()
+    expect(screen.getByText('Prata 3')).toBeTruthy()
+    expect(screen.getByText('45 PDL')).toBeTruthy()
+    expect(pressed('Categoria')).toEqual([['Bullet', 'false'], ['Blitz', 'true'], ['Rápidas', 'false'], ['Clássicas', 'false']])
+    expect(screen.queryByRole('group', { name: 'Jogo' })).toBeNull()
+    expect(screen.queryByText(/^Até /)).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Paginação do ranking' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Configurações da temporada' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rápidas' }))
+    expect(await screen.findByText('Ainda não há jogadores classificados em Rápidas.')).toBeTruthy()
+    expect(screen.queryByText('45 PDL')).toBeNull()
+    expect(pressed('Categoria')).toEqual([['Bullet', 'false'], ['Blitz', 'false'], ['Rápidas', 'true'], ['Clássicas', 'false']])
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes('category=Bullet'))).toBe(false)
+  })
+
+  it('repete a página que falhou, reinicia na primeira por categoria e ignora resposta antiga', async () => {
+    history.replaceState(null, '', '/ranking')
+    let retry = false, delayed = false
+    let finish!: (response: Response) => void
+    stubLobby(lobby, {}, async url => {
+      if (url === '/api/games/damas/ranking?category=Blitz&page=1') return json(standings([row(1, 'rui', 'Rui')], { hasNext: true, season: { ...season, endsOn: '2027-01-31' } }))
+      if (url === '/api/games/damas/ranking?category=Blitz&page=2') {
+        if (!retry) return problem(503, 'Indisponível', 'Ranking indisponível.')
+        if (delayed) return new Promise<Response>(resolve => { finish = resolve })
+        return json(standings([row(21, 'isa', 'Isa', { seriesWins: 1, seriesLosses: 1, pdl: null })]))
+      }
+      if (url === '/api/games/damas/ranking?category=R%C3%A1pidas&page=1') return json(standings())
+      throw Error('sem resposta')
+    })
+    render(<App/>)
+    const next = await screen.findByRole('button', { name: 'Próxima' })
+    expect(screen.getByText('Até 31/01/2027')).toBeTruthy()
+    expect(screen.getByText('Página 1')).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Anterior' }).disabled).toBe(true)
+    fireEvent.click(next)
+    await screen.findByText(/Ranking indisponível/)
+    retry = true
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }))
+    await screen.findByText('21º')
+    expect(screen.getByText('Página 2')).toBeTruthy()
+    expect(screen.getByText('MD3 · 1 × 1')).toBeTruthy()
+    expect(screen.queryByText(/PDL/)).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Próxima' }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Anterior' }).disabled).toBe(false)
+    delayed = true
+    act(() => window.dispatchEvent(new Event('focus')))
+    fireEvent.click(screen.getByRole('button', { name: 'Rápidas' }))
+    await screen.findByText('Ainda não há jogadores classificados em Rápidas.')
+    await act(async () => finish(json(standings([row(1, 'rui', 'Rui')]))))
+    expect(screen.queryByRole('link', { name: 'Rui' })).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Paginação do ranking' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Rápidas' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('não consulta nem permite administrar temporadas abrindo a URL sem permissão', async () => {
+    history.replaceState(null, '', '/settings')
+    const { fetcher } = stubLobby(lobby)
+    render(<App/>)
+    await screen.findByRole('heading', { name: 'Caminho não encontrado.' })
+    expect(fetcher.mock.calls.some(([url]) => String(url).startsWith('/api/seasons'))).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Iniciar temporada' })).toBeNull()
+  })
+
+  it('permite ao admin iniciar sem data de fim e programar a virada depois', async () => {
+    history.replaceState(null, '', '/ranking')
+    const commands: string[] = []
+    serve(async (url, init) => {
+      if (url === '/api/accounts/me') return json({ ...user, isAdmin: true })
+      if (url === '/api/lobby') return json(lobby)
+      if (url.startsWith('/api/games/damas/ranking?')) return json(standings([], { season: null }))
+      if (url === '/api/seasons/current') return json({ season: null, today: '2026-12-15' })
+      commands.push(`${init.method} ${url}`)
+      if (url === '/api/seasons') return json(season)
+      if (url === '/api/seasons/1/end') return json({ ...season, ...body(init) })
+      throw Error('sem resposta')
+    })
+    render(<App/>)
+    expect(await screen.findByText('A primeira temporada ainda não começou. Por enquanto, as partidas não valem pontos.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('link', { name: 'Configurações da temporada' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Iniciar temporada' }))
+    const date = await screen.findByLabelText<HTMLInputElement>('Último dia da temporada')
+    expect(screen.getByText(/Sem data de término definida\./)).toBeTruthy()
+    expect(date.min).toBe('2026-12-15')
+    fireEvent.change(date, { target: { value: '2027-01-31' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar data' }))
+    expect(await screen.findByText(/Fim em 31\/01\/2027/)).toBeTruthy()
+    expect(commands).toEqual(['POST /api/seasons', 'PUT /api/seasons/1/end'])
+  })
+
+  it('abre no jogo pedido pela URL, com a categoria única dele, e troca de jogo pelos botões', async () => {
+    catalog = () => json([damas, { ...leilao, categories: ['Geral'] }])
+    history.replaceState(null, '', '/ranking?game=leilao')
+    stubLobby(lobby, {}, async url => {
+      if (url === '/api/games/leilao/ranking?category=Geral&page=1') {
+        return json(standings([row(1, 'dani', 'Dani', { category: 'Geral', league: 'Ouro', division: 1, pdl: 12 })], { game: 'leilao', categories: ['Geral'] }))
+      }
+      if (url === '/api/games/damas/ranking?category=Blitz&page=1') return json(standings([row(1, 'rui', 'Rui')]))
+      throw Error('sem resposta')
+    })
+    render(<App/>)
+    expect(await screen.findByRole('link', { name: 'Dani' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Leilão · Temporada 1' })).toBeTruthy()
+    expect(screen.getByText('Ouro 1')).toBeTruthy()
+    expect(pressed('Jogo')).toEqual([['Damas', 'false'], ['Leilão', 'true']])
+    expect(pressed('Categoria')).toEqual([['Geral', 'true']])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Damas' }))
+    expect(await screen.findByRole('link', { name: 'Rui' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Damas · Temporada 1' })).toBeTruthy()
+    expect(pressed('Jogo')).toEqual([['Damas', 'true'], ['Leilão', 'false']])
+    expect(screen.getByRole('button', { name: 'Blitz' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('avisa quando nenhum jogo tem ranking', async () => {
+    catalog = () => json([leilao])
+    history.replaceState(null, '', '/ranking?game=leilao')
+    const { fetcher } = stubLobby(lobby)
+    render(<App/>)
+    expect(await screen.findByText('Nenhum jogo tem ranking no momento.')).toBeTruthy()
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes('/ranking?'))).toBe(false)
+  })
+})
+
+describe('perfis e histórico', () => {
+  const rows = (section: HTMLElement) => [...section.querySelectorAll('.history-item')].map(item => [
+    item.querySelector('.history-player strong')!.textContent, item.querySelector('.history-player small')!.textContent!.replace(/ · [\d/]+,? [\d:]+$/, ''),
+    item.querySelector('.history-result')!.textContent, item.querySelector('.history-result')!.className.replace(/.*history-result--/, ''),
+  ])
+
+  it('abre pelo nome do adversário o perfil público com ranking e histórico de vários jogos, filtra e assiste a uma partida', async () => {
+    catalog = () => json([damas, leilao])
+    history.replaceState(null, '', '/match/mesa')
+    const lia = (extra: Partial<HistoryOpponent>) => opponent('user', 'Lia', { seat: 0, ...extra })
+    const spectated = finished({ ...match, id: 'outra', seat: null, mode: '3+0', modeName: '3 + 0',
+      seats: [seat(0, 'cris', 'Cris', { awaited: true }), seat(1, 'rui', 'Rui')] },
+    [{ outcome: 'draw', place: 1, score: 0.5 }, { outcome: 'draw', place: 1, score: 0.5 }], { reason: 'agreement' })
+    const fetcher = serve(async url => {
+      if (url === '/api/accounts/me') return json(user)
+      if (url === '/api/lobby') return json(lobby)
+      if (url === '/api/matches/mesa') return json(finished(match, [{ outcome: 'loss', place: 2, score: 0 }, { outcome: 'win', place: 1, score: 1 }]))
+      if (url === '/api/matches/outra') return json(spectated)
+      if (url === '/api/players/rui') return json({ id: 'rui', name: 'Rui', avatarUrl: null, bannerUrl: null })
+      if (url === '/api/players/rui/ratings/damas') return json({ season, game: 'damas', ranks: [
+        { ...rank, pdl: null, seriesWins: 1, seriesLosses: 0 }, { ...rank, category: 'Rápidas', league: null, division: null, pdl: null, games: 2 },
+      ] })
+      if (url === '/api/players/user/ratings/damas') return json({ season, game: 'damas', ranks: [{ ...rank, league: null, division: null, pdl: null, games: 2 }] })
+      if (url === '/api/players/rui/history?page=1') return json({ hasNext: true, items: [
+        entry('mesa', { seat: 1, place: 1, outcome: 'win', opponents: [lia({ place: 2, outcome: 'loss' })] }),
+        entry('outra', { seat: 1, place: 1, outcome: 'draw', mode: '3+0', modeName: '3 + 0', reason: 'agreement',
+          opponents: [opponent('cris', 'Cris', { seat: 0, place: 1, outcome: 'draw' })] }),
+        entry('leilao-1', { game: 'leilao', gameName: 'Leilão', mode: 'padrao', modeName: 'Padrão', category: null, seat: 1, place: 3, outcome: 'loss',
+          opponents: [lia({ place: 2, outcome: 'loss' }), opponent('cris', 'Cris', { seat: 2, place: 4, outcome: 'loss' }),
+            opponent('dani', 'Dani', { seat: 3, place: 1, outcome: 'win' })] }),
+      ] })
+      if (url === '/api/players/rui/history?page=2') return json({ hasNext: false, items: [
+        entry('antiga', { seat: 1, place: 1, outcome: 'win', opponents: [opponent('dani', 'Dani', { seat: 0, place: 2, outcome: 'loss' })] }),
+      ] })
+      if (url.startsWith('/api/players/rui/history?')) return json({ hasNext: false, items: [] })
+      if (url === '/api/players/user/history?page=1') return json({ hasNext: false, items: [
+        entry('mesa', { place: 2, outcome: 'loss', opponents: [opponent('rui', 'Rui', { place: 1, outcome: 'win' })] }),
+      ] })
+      throw Error('sem resposta')
+    })
+    const urls = () => fetcher.mock.calls.map(([url]) => String(url))
+    render(<App/>)
+    await screen.findByText('Partida encerrada')
+    const seats = document.querySelectorAll<HTMLElement>('.seat')
+    expect(within(seats[1]).queryByRole('link')).toBeNull()
+    fireEvent.click(within(seats[0]).getByRole('link', { name: 'Rui' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Rui' })).toBeTruthy()
+    expect(location.pathname).toBe('/player/rui')
+    expect(screen.queryByRole('link', { name: 'Editar perfil' })).toBeNull()
+    expect(screen.queryByText(/@/)).toBeNull()
+    const ranks = (await screen.findByRole('heading', { name: 'Damas · Temporada 1' })).closest('section')!
+    expect([...ranks.querySelectorAll('.rank-grid > div')].map(cell => cell.textContent)).toEqual(['BlitzPrata 3MD3 · 1 × 0', 'RápidasMD5 · 2 de 5'])
+    expect(within(ranks).getByRole('link', { name: 'Ver ranking' }).getAttribute('href')).toBe('/ranking?game=damas')
+    expect(screen.queryByText(/PDL/)).toBeNull()
+
+    const matches = screen.getByRole('heading', { name: 'Histórico de partidas' }).closest('section')!
+    await within(matches).findByRole('link', { name: 'Ver partida de Leilão contra Lia, Cris e Dani' })
+    expect(rows(matches)).toEqual([
+      ['Contra você', 'Damas · 5 + 0', 'Vitória', 'victory'],
+      ['Contra Cris', 'Damas · 3 + 0', 'Empate', 'draw'],
+      ['Contra você, Cris e Dani', 'Leilão · Padrão', '3º lugar', 'defeat'],
+    ])
+    expect(within(matches).getAllByRole('link', { name: 'você' }).map(a => a.getAttribute('href'))).toEqual(['/profile', '/profile'])
+    expect(within(matches).getByRole('link', { name: 'Ver partida de Leilão contra Lia, Cris e Dani' }).getAttribute('href')).toBe('/match/leilao-1')
+    expect([...within(matches).getByLabelText<HTMLSelectElement>('Jogo').options].map(o => [o.value, o.text]))
+      .toEqual([['', 'Todos os jogos'], ['damas', 'Damas'], ['leilao', 'Leilão']])
+
+    fireEvent.click(within(matches).getByRole('button', { name: 'Próxima' }))
+    expect(await within(matches).findByText('Página 2')).toBeTruthy()
+    expect(rows(matches)).toEqual([['Contra Dani', 'Damas · 5 + 0', 'Vitória', 'victory']])
+    expect(within(matches).getByRole<HTMLButtonElement>('button', { name: 'Próxima' }).disabled).toBe(true)
+
+    fireEvent.change(within(matches).getByLabelText('Jogo'), { target: { value: 'damas' } })
+    fireEvent.change(within(matches).getByLabelText('Nome do adversário'), { target: { value: '  Cris ' } })
+    const againstMe = within(matches).getByRole('button', { name: 'Contra mim' })
+    fireEvent.click(againstMe)
+    expect(againstMe.getAttribute('aria-pressed')).toBe('true')
+    expect(await within(matches).findByText('Nenhuma partida corresponde aos filtros.')).toBeTruthy()
+    expect(within(matches).queryByRole('navigation')).toBeNull()
+    expect(urls()).toContain('/api/players/rui/history?page=1&game=damas')
+    expect(urls()).toContain('/api/players/rui/history?page=1&game=damas&search=Cris')
+    expect(urls()).toContain('/api/players/rui/history?page=1&game=damas&search=Cris&againstMe=true')
+    fireEvent.click(againstMe)
+    fireEvent.change(within(matches).getByLabelText('Nome do adversário'), { target: { value: '' } })
+    fireEvent.change(within(matches).getByLabelText('Jogo'), { target: { value: '' } })
+
+    fireEvent.click(await within(matches).findByRole('link', { name: 'Ver partida de Damas contra Cris' }))
+    expect(await screen.findByText('Somente leitura')).toBeTruthy()
+    expect(location.pathname).toBe('/match/outra')
+    expect(screen.getByRole('heading', { name: 'Empate' })).toBeTruthy()
+    expect(screen.getByText('Empate por acordo')).toBeTruthy()
+    expect(document.querySelector('.score-line strong')!.textContent).toBe('Cris 0,5 – 0,5 Rui')
+    const surface = within(screen.getByRole('region', { name: 'Mesa' }))
+    expect(surface.getAllByRole('link').map(a => [a.textContent, a.getAttribute('href')])).toEqual([['Rui', '/player/rui'], ['Cris', '/player/cris']])
+    expect(document.querySelector('.presence')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Revanche' })).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const board = screen.getByRole('group', { name: /Tabuleiro de damas/ })
+    expect(within(board).getAllByRole<HTMLButtonElement>('button').every(cell => cell.disabled)).toBe(true)
+
+    fireEvent.click(screen.getByRole('link', { name: 'Lia' }))
+    expect(await screen.findByRole('heading', { name: 'Meu perfil' })).toBeTruthy()
+    const mine = screen.getByRole('heading', { name: 'Histórico de partidas' }).closest('section')!
+    expect(await screen.findByText('MD5 · 2 de 5')).toBeTruthy()
+    await within(mine).findByRole('link', { name: 'Ver partida de Damas contra Rui' })
+    expect(rows(mine)).toEqual([['Contra Rui', 'Damas · 5 + 0', 'Derrota', 'defeat']])
+    expect(within(mine).getByRole('link', { name: 'Rui' }).getAttribute('href')).toBe('/player/rui')
+    expect(within(mine).getByLabelText('Jogo')).toBeTruthy()
+    expect(within(mine).getByLabelText('Nome do adversário')).toBeTruthy()
+    expect(within(mine).queryByRole('button', { name: 'Contra mim' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Editar perfil' })).toBeTruthy()
+    expect([...new Set(urls().filter(url => url.includes('/ratings/')))]).toEqual(['/api/players/rui/ratings/damas', '/api/players/user/ratings/damas'])
+  })
+
+  it('mostra no histórico próprio o vazio com o caminho para o lobby', async () => {
+    history.replaceState(null, '', '/history')
+    stubLobby(lobby, {}, async url => {
+      if (url === '/api/players/user/history?page=1') return json({ hasNext: false, items: [] })
+      throw Error('sem resposta')
+    })
+    render(<App/>)
+    expect(await screen.findByText('Quando uma mesa terminar, o resultado aparece aqui.')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: 'Histórico de partidas' })).toBeTruthy()
+    expect(screen.getByText('Reveja seus confrontos e resultados.')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Partidas encerradas' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Buscar partida' }).getAttribute('href')).toBe('/lobby')
+  })
+})
+
+describe('recursos compartilhados', () => {
   it('não troca um resultado de mutação por uma leitura anterior mais lenta', async () => {
     let finish!: (response: Response) => void
-    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve })))
+    serve(() => new Promise<Response>(resolve => { finish = resolve }))
     const { result } = renderHook(() => useResource<Lobby>('/lobby', 0))
-    act(() => result.current.commit({ ...lobby, queue: '3+2' }))
+    act(() => result.current.commit({ ...lobby, queue: ticket('3+2') }))
     await act(async () => finish(json(lobby)))
-    expect(result.current.data?.queue).toBe('3+2')
+    expect(result.current.data?.queue).toEqual(ticket('3+2'))
   })
 
-  it('renova somente a fila ativa a cada 25s, sem reinscrição quando o servidor expira a fila', async () => {
+  it.each<[string, Partial<Lobby>]>([
+    ['na fila', { queue: ticket() }],
+    ['em uma sala', { room: room() }],
+  ])('renova a presença a cada 25 s somente enquanto está %s', async (_, waitingState) => {
     vi.useFakeTimers()
-    let queue: string | null = '5+3'
+    let current: Lobby = { ...lobby, ...waitingState }
     const posts: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    serve(async (url, init) => {
       if (init.method === 'POST') { posts.push(url); expect(init.body).toBeUndefined(); return new Response(null, { status: 204 }) }
-      return json({ ...lobby, queue })
-    }))
+      if (url === '/api/lobby') return json(current)
+      throw Error('sem resposta')
+    })
     const { result } = renderHook(() => useLobby())
     await act(async () => {})
     await act(async () => vi.advanceTimersByTimeAsync(25000))
     expect(posts).toEqual(['/api/lobby/presence'])
-    queue = null
+    current = lobby
     await act(async () => result.current.reload())
     await act(async () => vi.advanceTimersByTimeAsync(50000))
     expect(posts).toEqual(['/api/lobby/presence'])
-    expect(result.current.data?.queue).toBeNull()
+    expect(result.current.data).toEqual(lobby)
   })
 })
 
 describe('links de email', () => {
   function stubLink(status = 204) {
     const calls: unknown[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    serve(vi.fn(async (url: string, init: RequestInit) => {
       if (url.endsWith('/me')) return new Response(null, { status: 401 })
       calls.push([url, JSON.parse(String(init.body))])
       return status === 204 ? new Response(null, { status }) :
@@ -627,7 +1417,7 @@ describe('links de email', () => {
 describe('notificações de conta', () => {
   it('mostra o erro de login como toast sem remover o formulário', async () => {
     history.replaceState(null, '', '/login')
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/accounts/me' ?
+    serve(vi.fn(async (url: string) => url === '/api/accounts/me' ?
       new Response(null, { status: 401 }) : problem(400, 'Login inválido', 'Email ou senha incorretos.')))
     render(<App/>)
     fireEvent.change(await screen.findByLabelText('Email'), { target: { value: user.email } })
@@ -642,7 +1432,7 @@ describe('notificações de conta', () => {
 describe('códigos de email', () => {
   function stubAccounts() {
     const calls: unknown[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    serve(vi.fn(async (url: string, init: RequestInit) => {
       if (url === '/api/accounts/me') return new Response(null, { status: 401 })
       if (init.method === 'GET') return json(lobby)
       calls.push([url, JSON.parse(String(init.body))])
@@ -738,7 +1528,7 @@ describe('visibilidade de senha', () => {
   ])('mostra e oculta a senha em %s sem enviar o formulário', async (path, label, toggleLabel) => {
     history.replaceState(null, '', path)
     const fetcher = vi.fn(async () => new Response(null, { status: 401 }))
-    vi.stubGlobal('fetch', fetcher)
+    serve(fetcher)
     render(<App/>)
     const input = await screen.findByLabelText<HTMLInputElement>(label)
     fireEvent.change(input, { target: { value: 'Senha-teste1!' } })
@@ -770,9 +1560,9 @@ describe('dados da conta', () => {
 
   function stubSession(signedIn: boolean, answer: (url: string, body: unknown) => Response) {
     const calls: unknown[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    serve(vi.fn(async (url: string, init: RequestInit) => {
       if (url === '/api/accounts/me') return signedIn ? json(user) : new Response(null, { status: 401 })
-      if (url.endsWith('/ratings')) return json({ season: null, game: 'Damas', ranks: [] })
+      if (url.includes('/ratings/')) return json({ season: null, game: 'Damas', ranks: [] })
       if (init.method === 'GET') return url.includes('/history?') ? json({ items: [], hasNext: false }) : json(lobby)
       const body = init.body instanceof FormData ? init.body : init.body === undefined ? undefined : JSON.parse(String(init.body))
       calls.push([url, body])

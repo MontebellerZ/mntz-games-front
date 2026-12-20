@@ -1,19 +1,30 @@
 import mountains from '../assets/brand/montanhas-background.png'
 import logoLight from '../assets/brand/monteverso-logo-light.svg'
-import { BoardArt, Eyebrow, Icon, Link, PageTitle } from './ui'
+import { useGames, type Game } from './games'
+import { Eyebrow, Icon, Link, Loading, Notice, PageTitle } from './ui'
 
-function GameCard() {
+function GameCard({ game }: { game: Game }) {
+  const { card } = game.client
   return <article className="game-card">
-    <div className="game-print" aria-hidden="true"><span className="print-n">MV / 001</span><BoardArt variant="card" /><span className="print-caption">SÉRIE CLÁSSICOS</span></div>
-    <div className="game-info"><div className="game-tags"><span className="pill online"><i /> Disponível</span><span className="data-label">ESTRATÉGIA</span></div>
-      <h3>Damas</h3><p>O clássico de 64 casas. Capture em sequência, promova suas pedras e planeje o próximo lance.</p>
-      <div className="facts"><span><Icon name="users" size={16}/>2 jogadores</span><span><Icon name="clock" size={16}/>3–10 min ou sem limite</span></div>
-      <Link className="text-link" href="/lobby">Entrar no lobby <Icon name="arrow" size={16} /></Link>
+    <div className="game-print" aria-hidden="true"><span className="print-n">{card.serial}</span><card.Art/><span className="print-caption">{card.series}</span></div>
+    <div className="game-info"><div className="game-tags"><span className="pill online"><i /> Disponível</span><span className="data-label">{card.tag.toUpperCase()}</span></div>
+      <h3>{game.name}</h3><p>{card.summary}</p>
+      <div className="facts"><span><Icon name="users" size={16}/>{card.players}</span><span><Icon name="clock" size={16}/>{card.duration}</span></div>
+      <Link className="text-link" href={`/lobby?game=${encodeURIComponent(game.id)}`}>Entrar no lobby <Icon name="arrow" size={16} /></Link>
     </div>
   </article>
 }
 
+/** The catalog state shared by the home and catalog pages: loading, failure with retry, or the games. */
+function useCatalog() {
+  const { list, error, reload } = useGames()
+  const fallback = !list ? error ? <Notice bad>{error} <button className="inline" onClick={reload}>Tentar novamente</button></Notice> :
+    <Loading text="Carregando os jogos…"/> : !list.length ? <Notice>Nenhum jogo disponível no momento.</Notice> : null
+  return { list: list ?? [], fallback }
+}
+
 export function Home() {
+  const { list, fallback } = useCatalog()
   return <>
     <section className="hero">
       <img className="hero-backdrop" src={mountains} alt="" fetchPriority="high"/>
@@ -26,18 +37,20 @@ export function Home() {
     </section>
     <section className="collection"><div className="section-head"><div><Eyebrow>Na plataforma</Eyebrow><h2>Jogo em destaque</h2></div>
       <Link className="text-link" href="/catalog">Ver catálogo <Icon name="arrow" size={16}/></Link></div>
-      <div className="featured-layout"><GameCard/><aside className="invite-promo"><div className="icon-tile"><Icon name="link" size={22}/></div>
-        <Eyebrow>Mesa privada</Eyebrow><h3>Melhor com companhia.</h3><p>Crie um convite e compartilhe o link com quem vai jogar do outro lado.</p>
-        <Link href="/lobby" className="text-link">Criar um convite <Icon name="arrow" size={16}/></Link></aside></div>
+      <div className="featured-layout">{fallback ?? <GameCard game={list[0]}/>}<aside className="invite-promo"><div className="icon-tile"><Icon name="link" size={22}/></div>
+        <Eyebrow>Mesa privada</Eyebrow><h3>Melhor com companhia.</h3><p>Crie uma sala e compartilhe o link com quem vai jogar com você.</p>
+        <Link href="/lobby" className="text-link">Criar uma sala <Icon name="arrow" size={16}/></Link></aside></div>
     </section>
   </>
 }
 
 export function Catalog() {
+  const { list, fallback } = useCatalog()
+  const rules = list.filter(game => game.client.rules)
   return <><PageTitle tag="Coleção Monteverso" title="Catálogo de jogos">Conheça os jogos disponíveis e escolha sua próxima mesa.</PageTitle>
-    <div className="section-head"><h2>Disponíveis agora</h2><span className="pill">01 jogo</span></div>
-    <GameCard/>
-    <section className="panel rule-intro"><div className="icon-tile"><Icon name="layers"/></div><div><h3>Antes da primeira partida</h3>
-      <p>Em Damas, a captura é obrigatória e vale a lei da maioria: escolha uma sequência que capture o maior número de peças. Na mesa, os destinos permitidos aparecem a cada toque.</p></div></section>
+    <div className="section-head"><h2>Disponíveis agora</h2>{list.length > 0 && <span className="pill">{String(list.length).padStart(2, '0')} {list.length > 1 ? 'jogos' : 'jogo'}</span>}</div>
+    {fallback ?? <div className="catalog-list">{list.map(game => <GameCard key={game.id} game={game}/>)}</div>}
+    {rules.length > 0 && <section className="panel rule-intro"><div className="icon-tile"><Icon name="layers"/></div><div><h3>Antes da primeira partida</h3>
+      {rules.map(game => <p key={game.id}>{game.client.rules}</p>)}</div></section>}
   </>
 }

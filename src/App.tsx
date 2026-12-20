@@ -12,7 +12,9 @@ import { Account, type AccountMode } from './platform/pages/account/Account'
 import { MyHistory, OtherPlayer, Player } from './platform/pages/account/Player'
 import { ProfileSettings } from './platform/pages/account/ProfileSettings'
 import { EmailChangeLink } from './platform/pages/account/EmailChangeLink'
-import { MatchPage } from './games/checkers/MatchPage'
+import { MatchPage } from './platform/match/MatchPage'
+import { GamesProvider } from './platform/GamesProvider'
+import { games } from './games'
 import { Notifications } from './platform/ToastRegion'
 import { notifications } from './platform/notifications'
 import { manageModalScroll } from './platform/appScroll'
@@ -62,14 +64,14 @@ function PrivateSite({ path, query, user, logout, login, updateProfile }: { path
   const wasWaiting = useRef(false)
   const lastMatch = useRef<string | null | undefined>(undefined)
   const state = lobby.data
-  // A match that appears after the queue, an invite or a rematch (seen without a match before) takes the player to the table.
+  // A match that appears after the queue, a room or a rematch (seen without a match before) takes the player to the table.
   useEffect(() => {
     if (!state) return
     if (state.matchId && (wasWaiting.current || lastMatch.current === null)) {
       forgetInvite()
       navigate(`/match/${encodeURIComponent(state.matchId)}`, true)
     }
-    wasWaiting.current = Boolean(state.queue || state.invite)
+    wasWaiting.current = Boolean(state.queue || state.room)
     lastMatch.current = state.matchId
   }, [state])
   const [busy, setBusy] = useState(false)
@@ -83,14 +85,14 @@ function PrivateSite({ path, query, user, logout, login, updateProfile }: { path
   const mode = path.slice(1)
   if (path === '/profile') page = <><Player user={user}/><button className="btn quiet sign-out" disabled={busy} onClick={() => void signOut()}><Icon name="login"/>Sair da conta</button></>
   else if (path === '/history') page = <MyHistory user={user}/>
-  else if (path === '/ranking') page = <Ranking admin={user.isAdmin}/>
+  else if (path === '/ranking') page = <Ranking key={query.get('game') ?? ''} admin={user.isAdmin} game={query.get('game') ?? undefined}/>
   else if (path === '/settings' && user.isAdmin) page = <SeasonSettings/>
   else if (path === '/profile/edit') page = <ProfileSettings user={user} onUser={updateProfile}/>
   else if (/^\/player\/[A-Za-z0-9_-]+$/.test(path)) {
     const id = path.split('/')[2]
     page = id === user.id ? <Player user={user}/> : <OtherPlayer key={id} id={id} viewer={user}/>
   }
-  else if (path === '/lobby' || /^\/invite\/[A-Za-z0-9_-]+$/.test(path)) page = <Lobby key={path} resource={lobby} code={path.split('/')[2]}/>
+  else if (path === '/lobby' || /^\/invite\/[A-Za-z0-9_-]+$/.test(path)) page = <Lobby key={`${path}?${query.get('game') ?? ''}`} resource={lobby} code={path.split('/')[2]} game={query.get('game') ?? undefined}/>
   else if (path === '/email-change') page = <EmailChangeLink key={String(query)} token={query.get('token') ?? ''} signedIn onUser={login}/>
   else if (/^\/match\/[A-Za-z0-9_-]+$/.test(path)) page = <MatchPage key={path} id={path.split('/')[2]}/>
   else if (modes.includes(mode)) page = mode === 'login' || mode === 'register' ?
@@ -104,7 +106,7 @@ function PrivateSite({ path, query, user, logout, login, updateProfile }: { path
 
 export default function App() {
   useEffect(manageModalScroll, [])
-  return <><Notifications/><AppContent/></>
+  return <GamesProvider clients={games}><Notifications/><AppContent/></GamesProvider>
 }
 
 function AppContent() {
