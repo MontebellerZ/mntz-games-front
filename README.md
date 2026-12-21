@@ -1,6 +1,6 @@
 # Monteverso · cliente web
 
-Interface em português para jogar os jogos de tabuleiro do Monteverso. Hoje o catálogo tem Damas, e o site já está preparado para outros jogos, inclusive com mais de dois jogadores. O catálogo é público. Perfil, histórico, ranking, lobby, salas e mesa usam a sessão por cookie da API.
+Interface em português para jogar Damas e Dixit no Monteverso. O catálogo é público. Perfil, histórico, ranking, lobby, salas e mesa usam a sessão por cookie da API.
 
 Este repositório é independente da API: pode ser clonado, compilado e testado sozinho. Para configurar banco, email e o servidor ASP.NET Core, consulte o README do repositório `mntz-games-api`. Não é necessário cloná-lo em uma pasta vizinha. O contrato entre os dois é HTTP/WebSocket, sem imports de arquivos externos.
 
@@ -13,7 +13,8 @@ mntz-games-front/
 │   ├── platform/       # Contas, catálogo, lobby, salas, mesa, histórico, ranking e o contrato GameClient
 │   ├── games/
 │   │   ├── index.ts    # Registro dos jogos deste build
-│   │   └── checkers/   # Damas: cliente, mesa, regras locais e arte do card
+│   │   ├── checkers/   # Damas: cliente, mesa, regras locais e arte do card
+│   │   └── dixit/      # Dixit: mesa, votações e imagens em cards/
 │   └── assets/brand/   # Marca
 ├── public/
 ├── tests/              # Testes de interface, contratos com transporte simulado e fronteiras
@@ -52,21 +53,24 @@ Para iniciar a API e o frontend juntos no workspace local, abra a pasta pai `mnt
 
 ## Fluxos
 
-Tudo nesta seção vale para qualquer jogo; o que é próprio de Damas está em [Damas](#damas).
+As regras específicas, inclusive as exceções de tempo e saída, estão em [Damas](#damas) e [Dixit](#dixit).
 
 ### Catálogo, lobby e salas
 
 - `/` e `/catalog` mostram um card por jogo. Um jogo aparece quando existe nos dois lados: no catálogo da API (`GET /api/games`), que traz nome, modos, categorias e lugares, e no registro deste build, que traz o card, a arte, a regra resumida e a mesa. **Entrar no lobby** abre `/lobby?game={id}`.
-- `/lobby` mostra o seletor de jogo (quando há mais de um), os modos do jogo com o rótulo que ele define (em Damas, **Ritmo**) e a categoria de rating do modo, quando houver. **Buscar partida** entra na fila daquele jogo e modo. **Criar sala** abre uma sala com o número de lugares (quando o modo aceita uma faixa) e a opção **Sala pública**.
-- Pré-seleção: o jogo do endereço (`?game=`), senão o da última partida da conta, senão o primeiro do catálogo. O modo é o último jogado naquele jogo; sem partidas anteriores, ou se o modo foi removido, vale `5+0` quando o jogo tiver esse modo, senão o primeiro. Uma fila ou sala ativa trava o seletor no jogo e no modo dela. Atualizações automáticas não substituem uma escolha manual feita na tela.
+- Em `/lobby`, clique no cartão ilustrado de um jogo para ver os modos e as mesas abertas dele. A escolha de modo vale para **Partida rápida** e **Sala personalizada**. **Buscar partida** entra na fila com as regras indicadas; **Criar sala** usa os lugares, a meta (quando disponíveis) e a visibilidade escolhidos no painel da sala.
+- Com a conta conectada, clique na estrela de um jogo para adicionar ou remover um favorito. A preferência é sincronizada entre dispositivos. Os favoritos aparecem primeiro no lobby e no catálogo e têm prioridade no destaque da página inicial. Favoritar não muda o jogo selecionado.
+- Abaixo da quantidade de jogadores, os cartões indicam o total de salas públicas com vaga, anfitrião ativo e sem confirmação em andamento. O total é atualizado a cada 10 segundos e não se limita às 50 salas que a lista pode mostrar.
+- Pré-seleção: o jogo do endereço (`?game=`), senão o da última partida da conta, senão o primeiro na ordem original do catálogo. O modo é o último jogado naquele jogo; sem partidas anteriores, ou se o modo foi removido, vale `5+0` quando o jogo tiver esse modo, senão o primeiro. Uma fila ativa trava o seletor no jogo e no modo dela. Atualizações automáticas não substituem uma escolha manual feita na tela.
 - Na fila, o painel mostra **Procurando adversário…** (ou **Procurando jogadores…** em mesas de mais de dois) até a mesa se formar.
-- O painel da sala mostra o link para copiar, os jogadores e os lugares livres. O anfitrião inicia a partida quando houver o mínimo de jogadores do modo e pode fechar a sala; os demais podem sair. Uma sala privada vale 1 dia. Uma sala pública deixa de aparecer cerca de 90 segundos depois que o anfitrião fecha o site. **Mesas abertas** lista as salas públicas do jogo selecionado que têm lugar livre e não estão confirmando o início; **Entrar** ocupa um lugar.
+- Criar uma sala ou entrar por convite ou por **Mesas abertas** leva a `/room/{code}`, a **Sala de espera**. Enquanto a sala estiver ativa, o menu permite voltar a ela e o lobby redireciona para essa página. Para convidar outras pessoas, copie o link de convite da sala, não o endereço da página de espera.
+- A sala mostra os jogadores e os lugares livres. O anfitrião inicia a partida quando houver o mínimo de jogadores do modo e pode fechar a sala; os demais podem sair. Uma sala privada vale 1 dia. Uma sala pública deixa de aparecer cerca de 90 segundos depois que o anfitrião fecha o site. **Mesas abertas** lista as salas públicas do jogo selecionado que têm lugar livre e não estão confirmando o início; **Entrar** ocupa um lugar.
 - Confirmação: quando a fila forma uma mesa ou o anfitrião inicia a sala, todos têm 60 segundos para **Confirmar** (o anfitrião já conta como pronto). A partida começa assim que todos confirmam. Na fila, quem não confirma perde o lugar e os demais voltam à fila; na sala, quem não confirma sai dela.
 - `/invite/{code}` é o link da sala e preserva o destino durante login e cadastro. Antes de entrar, a pessoa vê quem convida, o jogo, a categoria, o modo, os jogadores e, numa sala privada, até quando o link vale; o código não aparece. A página avisa quando a sala está cheia ou confirmando o início, quando é a própria sala e quando entrar tira a pessoa da fila ou de outra sala. Um link expirado ou já usado mostra o aviso sem o botão de entrar.
 
 ### Mesa
 
-- `/match/{id}` serve todos os jogos. A plataforma mostra o nome do jogo, o modo e o botão de som e entrega o tabuleiro ao componente `Table` do jogo, carregado só quando a mesa abre. O jogo recebe o painel de situação e os cartões de assento e decide onde mostrá-los. Cada jogada é enviada com a versão atual da partida; vez, relógios e resultado são definidos pelo servidor. Se esta versão do site não souber desenhar o jogo da partida, a página pede para atualizar e mantém o painel de situação.
+- `/match/{id}` serve todos os jogos. A plataforma mostra o nome do jogo, o modo e o botão de som e entrega o restante da página ao componente `Table` do jogo, carregado só quando a mesa abre. O painel de situação e os cartões de assento são opcionais. Por padrão, as jogadas levam a versão atual da partida; o jogo pode permitir envios simultâneos validados pelo servidor. Vez, relógios e resultado são definidos pelo servidor. Se esta versão do site não souber desenhar o jogo da partida, a página pede para atualizar e mantém o painel de situação.
 - O painel de situação diz de quem é a vez (com a dica do jogo quando é a sua), avisa nos primeiros segundos quando o relógio começa a correr e mostra a contagem de reconexão de quem caiu: com dois jogadores, o outro vence por abandono; com mais, quem caiu sai da partida. Os cartões de assento mostram o nome (que abre o perfil), **Online/Offline**, o relógio e o papel definido pelo jogo (em Damas, Brancas e Pretas). Partidas sem relógio não exibem relógio nem prazo por tempo.
 - A proposta de empate só aparece nos jogos que a permitem. A partida termina empatada quando todos aceitam; uma recusa mantém o jogo.
 - **Desistir** conta como derrota comum, sem multa: com dois jogadores a partida acaba; com mais, quem desiste fica em último e a partida segue. Sair pelos links do site ou pelos botões voltar/avançar do navegador abre a mesma confirmação, **Sair da partida?**. Fechar ou recarregar a aba usa o aviso padrão do navegador (que só aparece depois de alguma interação com a página).
@@ -99,22 +103,34 @@ O evento SignalR `Refresh`, o retorno à aba e a reconexão solicitam novos dado
 - A mesa exibe sempre o lado do jogador embaixo. Escolha primeiro a peça e depois **cada destino** da trajetória; somente um caminho completo presente em `legalMoves` é enviado. As casas do último lance ficam destacadas e a lateral lista todos os lances (`c3-d4`, capturas com `x`). Há sons de lance e captura, além dos sons de início e fim da plataforma.
 - Damas permite propor empate. Na revanche, as cores são invertidas.
 
+### Dixit
+
+- Em `/lobby?game=dixit`, ative **Ranqueada** para disputar o ranking Geral ou deixe desativado para jogar casualmente. **Relógio** liga e desliga os prazos por ação de forma independente. **Buscar partida** reúne 4 jogadores para 30 pontos. Em **Criar sala**, o anfitrião escolhe 3 a 8 lugares e a meta de 20, 30 (padrão), 45, 60 ou 100 pontos.
+- O primeiro narrador é sorteado. Há **30 s** para escolher e trocar de pino, inclusive sem relógio. Cores ocupadas ficam reservadas e quem não escolher recebe uma cor livre por sorteio. O percurso muda a cada partida, mas é o mesmo para todos e não muda ao recarregar. Clique nele para ampliar.
+- Sua mão fica embaixo. O monte distribui uma carta por vez, a partir de quem vai narrar. Use o olho para ampliar uma imagem. Ao narrar, selecione a carta e digite a pista abaixo dela. Para os demais, **OK** fecha a pista só na própria tela. A pista permanece acima da mesa. Escolha uma carta (duas com três jogadores) e, após a mistura, vote em segredo, sem votar nas suas cartas.
+- A mesa revela os votos um a um. Depois do último voto, há **10 s** para ver o resultado antes do recolhimento e da reposição das cartas. Quando o monte acaba, os descartes são reembaralhados. O histórico abaixo da mesa detalha os pontos de cada rodada, inclusive os bônus por votos. Todos que alcançarem a meta na mesma rodada dividem a vitória.
+- Pedidos de revanche e de desistência coletiva recebidos, assim como as votações de eliminação e continuidade, ficam no topo da mesa enquanto aguardam sua resposta. Os botões para propor desistência, sair ou pedir revanche continuam abaixo do jogo.
+- Com relógio, há 90 s para narrar **após a distribuição**, 60 s para escolher **a partir do envio da pista**, mesmo antes de fechar o aviso, e 45 s para votar. O fim do tempo individual ou 60 s offline enquanto aguardado permitem **Propor eliminação**. Confirme após 15 s; a votação dura até 15 s e exclui o alvo. O proponente já vota a favor. Uma tentativa frustrada impõe 1 minuto de espera e reduz em um o mínimo da próxima tentativa para aquele atraso. Se o alvo jogar, a proposta é cancelada.
+- **Propor desistência coletiva** encerra sem penalidades se todos aceitarem. Sair sozinho conta como abandono. Na ranqueada, os demais dividem a vitória e quem abandonou recebe a penalidade. Na casual, se sobrarem pelo menos três, a maioria pode votar para continuar em até 30 s. Sem maioria, os restantes vencem juntos. Após o primeiro abandono, sair não gera nova penalidade.
+
 ## Adicionar um jogo
 
 O servidor define as regras, os modos, as categorias e os lugares do jogo (veja "Adicionar um jogo" no README da API). Neste repositório:
 
 1. Crie `src/games/<pasta>/client.ts` exportando um `GameClient` ([games.ts](./src/platform/games.ts)) com o **mesmo `id`** do catálogo da API:
-   - `Table`: o componente da mesa, declarado com `lazy(() => import('./Table'))` para que o código do jogo só carregue com a mesa;
+   - `Table`: o componente da mesa, declarado com `lazy(() => import('./Table'))` para que o código do jogo só carregue com a mesa. O jogo define todo o layout abaixo do título. `fullWidth: true` libera também as margens laterais e `endDialog: false` permite apresentar o resultado sem o diálogo automático;
    - `card`: série, etiqueta, resumo, jogadores, duração e o componente `Art` do card do catálogo;
    - `rules`: a regra curta mostrada no catálogo;
    - opcionais: `turnHint` (dica exibida na sua vez), `rematchNote` (como os lugares mudam na revanche) e `seat(n)`, que dá a cada assento um `tone` (classe CSS do marcador), um `role` (por exemplo, "Brancas") e o rótulo do relógio.
 2. Implemente `Table` com `TableProps`:
    - `match`: a partida; `match.state` é a visão que o jogo do servidor montou para quem está olhando (sem o que essa pessoa não pode ver) e `match.seat` é `null` para quem não joga;
-   - `act(action)`: envia a ação e resolve `true` quando o servidor a aceitou; a plataforma cuida da versão, do bloqueio durante o envio (`busy`) e das mensagens de erro;
+   - `act(action)`: envia a ação e resolve `true` quando o servidor a aceitou; a plataforma cuida da versão, do bloqueio durante o envio (`busy`) e das mensagens de erro. `act(action, { concurrent: true })` omite a versão somente para ações que o servidor pode revalidar de forma independente, como a escolha de cor;
    - `received`, `reload` e `connected`: para relógios locais, releitura e estado da conexão;
-   - `status`: o painel de situação da plataforma, que a mesa posiciona (normalmente no topo da lateral).
+   - `status`: painel completo de situação, propostas, saída, resultado e revanche. Para um layout próprio, use `controls` (sem painel ou título) **ou** desenhe os controles e chame `command` com `/draw`, `/draw/decline`, `/resign`, `/rematch` ou `/rematch/decline`. Neste último caso, apresente as confirmações, alertas e o resultado no próprio jogo.
 
-   Use `SeatCard` (`src/platform/match/SeatCard.tsx`) nos assentos, `PlayerLink` (`src/platform/PlayerLink.tsx`) para qualquer outro nome de jogador vindo da API e `playSound` (`src/platform/sound.ts`) para os sons dos lances.
+   Para separar os pedidos recebidos dos demais controles, envolva `controls` em `OfferTarget` e passe em `value` o elemento onde devem aparecer os botões de resposta. Sem esse destino, as propostas aparecem junto dos controles.
+
+   `SeatCard`, `PlayerLink` e `playSound` são recursos opcionais para mostrar participantes, abrir perfis e reproduzir sons. A grade de Damas e a mesa de Dixit são exemplos de composições independentes.
 3. Registre o cliente em `src/games/index.ts`.
 4. Escreva em `tests/` os testes das regras locais e dos fluxos da mesa. O `architecture.test.ts` falha se a pasta não estiver registrada, se a plataforma importar o jogo ou se o jogo importar outro jogo.
 

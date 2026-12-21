@@ -1,5 +1,11 @@
 import type { Match, SeatView } from '../api'
 
+export function exitWarning(match: Match) {
+  if (match.seats.some(s => s.abandoned)) return 'Já houve um abandono. Você pode sair sem penalidade.'
+  return match.category ? 'Sair agora é abandono: você perde, recebe a penalidade ranqueada e os demais vencem.' :
+    'Sair agora é abandono. Os demais vencem, mas podem votar para continuar se restarem pelo menos três jogadores.'
+}
+
 export function clock(ms: number) {
   const seconds = Math.ceil(ms / 1000)
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`

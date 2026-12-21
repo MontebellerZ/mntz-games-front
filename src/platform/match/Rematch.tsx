@@ -1,12 +1,10 @@
-import { useId } from 'react'
 import type { Match } from '../api'
 import { Icon, Link } from '../ui'
 import { names } from './format'
+import { Offer } from './Offer'
 
 /** Everyone asks for the rematch; the last request starts it when all the others are still at the table. */
 export function Rematch({ match, busy, send, note }: { match: Match; busy: boolean; send: (suffix: string) => void; note?: string }) {
-  // The end dialog and the sidebar can show the offer at the same time, so the label id must be unique.
-  const offerId = useId()
   const me = match.seats.find(s => s.seat === match.seat)
   if (!me) return null
   const others = match.seats.filter(s => s !== me)
@@ -23,12 +21,11 @@ export function Rematch({ match, busy, send, note }: { match: Match; busy: boole
     const absent = others.filter(s => !s.online).map(s => s.name)
     // Accepting only starts the rematch when it is the last answer; then everyone else must be present.
     const blocked = absent.length > 0 && others.every(s => s.rematch)
-    content = <div className="offer-box" role="group" aria-labelledby={offerId}>
-      <strong id={offerId}>{names(asking)} {asking.length > 1 ? 'querem' : 'quer'} revanche.</strong>
-      <p>{absent.length ? `${names(absent)} ${absent.length > 1 ? 'saíram' : 'saiu'} da mesa; a revanche só começa com ${two ? 'os dois' : 'todos'} presentes.` :
-        note ?? (two ? 'Os lugares são trocados na nova partida.' : 'Os lugares giram na nova partida.')}</p>
-      <div className="offer-actions"><button type="button" className="btn primary small" disabled={busy || blocked} onClick={() => send('/rematch')}>Aceitar</button>
-        <button type="button" className="btn quiet small" disabled={busy} onClick={() => send('/rematch/decline')}>Recusar</button></div></div>
+    content = <Offer title={`${names(asking)} ${asking.length > 1 ? 'querem' : 'quer'} revanche.`}
+      busy={busy} blocked={blocked} accept={() => send('/rematch')} decline={() => send('/rematch/decline')}>
+      {absent.length ? `${names(absent)} ${absent.length > 1 ? 'saíram' : 'saiu'} da mesa; a revanche só começa com ${two ? 'os dois' : 'todos'} presentes.` :
+        note ?? (two ? 'Os lugares são trocados na nova partida.' : 'Os lugares giram na nova partida.')}
+    </Offer>
   } else content = <button type="button" className="btn dark wide" disabled={busy} onClick={() => send('/rematch')}><Icon name="rematch"/>Revanche</button>
   return <div className="rematch">{content}</div>
 }

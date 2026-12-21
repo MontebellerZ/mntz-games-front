@@ -34,6 +34,6 @@ export function Notifications() {
     pauseOnHover
     role="status"
     aria-label="Notificações"
-    closeButton={({ closeToast }) => <button type="button" className="toast-close" aria-label="Fechar notificação" onClick={closeToast}>×</button>}
+    closeButton={({ closeToast }) => <button type="button" className="Toastify__close-button toast-close" aria-label="Fechar notificação" onClick={closeToast}>×</button>}
   />, layer)
 }

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import type { CheckersState } from '../src/games/checkers/rules'
+import type { State as DixitState } from '../src/games/dixit/timeline'
 import type {
   GameInfo, GameMode, HistoryEntry, HistoryOpponent, Lobby, Match, PublicRoom, Rank, Room, RoomDetails, RoomMember, SeatView, Standings, User,
 } from '../src/platform/api'
@@ -10,6 +11,7 @@ import type { GameClient, TableProps } from '../src/platform/games'
 import { PlayerAvatar } from '../src/platform/PlayerAvatar'
 import { useLobby } from '../src/platform/useLobby'
 import { useResource } from '../src/platform/live'
+import { useElapsed } from '../src/platform/match/useElapsed'
 
 const hub = vi.hoisted(() => ({
   on: vi.fn(), off: vi.fn(), onreconnecting: vi.fn(), onreconnected: vi.fn(), onclose: vi.fn(),
@@ -58,11 +60,11 @@ function damasMode(id: string): GameMode {
   return { id, name: clock ? `${minutes} + ${increment}` : 'Sem limite', category, clock, minSeats: 2, maxSeats: 2, queueSeats: 2 }
 }
 const damas: GameInfo = {
-  id: 'damas', name: 'Damas', modeLabel: 'Ritmo', agreedDraws: true, categories: ['Bullet', 'Blitz', 'Rápidas', 'Clássicas'],
+  id: 'damas', name: 'Damas', modeLabel: 'Ritmo', agreedDraws: true, favorite: false, categories: ['Bullet', 'Blitz', 'Rápidas', 'Clássicas'],
   modes: ['3+0', '3+2', '5+0', '5+3', '10+0', '10+5', 'sem-limite'].map(damasMode),
 }
 const auctionMode: GameMode = { id: 'padrao', name: 'Padrão', category: null, clock: null, minSeats: 3, maxSeats: 5, queueSeats: 4 }
-const leilao: GameInfo = { id: 'leilao', name: 'Leilão', modeLabel: 'Formato', agreedDraws: false, categories: [], modes: [auctionMode] }
+const leilao: GameInfo = { id: 'leilao', name: 'Leilão', modeLabel: 'Formato', agreedDraws: false, favorite: false, categories: [], modes: [auctionMode] }
 /** Open on the server but unknown to this build of the site. */
 const xadrez: GameInfo = { ...damas, id: 'xadrez', name: 'Xadrez' }
 
@@ -132,6 +134,11 @@ function serve(handler: Handler) {
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
     if (init.method !== 'GET' && new Headers(init.headers).get('X-Monteverso') !== '1') unexpected.push(`${init.method} ${url}: sem X-Monteverso`)
     if (url === '/api/games') return catalog()
+    if (url === '/api/lobby/rooms/counts') {
+      const counts: Record<string, number> = {}
+      for (const room of publicRooms) counts[room.game] = (counts[room.game] ?? 0) + 1
+      return json(counts)
+    }
     const rooms = url.match(/^\/api\/lobby\/rooms\?game=(.+)$/)
     if (rooms) return json(publicRooms.filter(r => r.game === decodeURIComponent(rooms[1])))
     try { return await handler(url, init) }
@@ -190,6 +197,7 @@ function stubTable(initial: Match, commands: Record<string, (current: Match, sen
 }
 const refresh = () => act(() => hub.on.mock.calls.find(([event]) => event === 'Refresh')![1]())
 const checked = () => screen.getByRole<HTMLInputElement>('radio', { checked: true }).value
+const gameButton = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
 const categoryText = () => document.querySelector('.rhythm-panel p')?.textContent ?? null
 const modes = () => document.querySelector<HTMLFieldSetElement>('fieldset.rhythms')!
 
@@ -225,7 +233,9 @@ describe('lobby', () => {
     expect(screen.getByText('Sem relógio')).toBeTruthy()
     expect(screen.queryByLabelText('Jogo')).toBeNull()
     expect(screen.queryByLabelText('Lugares')).toBeNull()
-    expect(screen.getByText('Entre na fila para jogar contra outra pessoa em Damas · 5 + 0.')).toBeTruthy()
+    const queue = within(screen.getByRole('region', { name: 'Partida rápida' }))
+    expect(queue.getByText('2 jogadores')).toBeTruthy()
+    expect(queue.getByText('5 + 0')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('radio', { name: /10 \+ 5/ }))
     expect(categoryText()).toBe('Categoria: Rápidas. Cada categoria tem sua própria classificação.')
@@ -346,6 +356,9 @@ describe('lobby', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Criar sala' }))
 
     const panel = await screen.findByRole('region', { name: 'Sua sala' })
+    expect(location.pathname).toBe('/room/XYZ')
+    expect(screen.queryByRole('heading', { name: 'Lobby de jogos' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Buscar partida' })).toBeNull()
     expect(within(panel).getByText('Sala privada · Damas · 3 + 0')).toBeTruthy()
     expect(within(panel).getByText('Compartilhe o link. A partida pode começar com 2 jogadores.')).toBeTruthy()
     const link = within(panel).getByLabelText<HTMLInputElement>('Link da sala')
@@ -355,7 +368,7 @@ describe('lobby', () => {
     expect(within(panel).getAllByText('Lugar livre')).toHaveLength(1)
     expect(within(panel).getByText('Anfitrião').closest('li')!.textContent).toContain('Lia')
     expect(within(panel).getByRole<HTMLButtonElement>('button', { name: 'Iniciar partida' }).disabled).toBe(true)
-    expect(modes().disabled).toBe(true)
+    expect(screen.queryByRole('radio')).toBeNull()
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Copiar' }))
     expect(await screen.findByText('Link copiado.')).toBeTruthy()
@@ -399,18 +412,19 @@ describe('lobby', () => {
     })
     history.replaceState(null, '', '/lobby')
     render(<App/>)
-    const select = await screen.findByLabelText<HTMLSelectElement>('Jogo')
-    expect([...select.options].map(o => [o.value, o.textContent])).toEqual([['damas', 'Damas'], ['leilao', 'Leilão']])
-    expect(select.value).toBe('damas')
+    const picker = await screen.findByRole('group', { name: 'Escolha um jogo' })
+    expect(within(picker).getAllByRole('button', { name: /^(Damas|Leilão)$/ }).map(b => b.getAttribute('aria-label'))).toEqual(['Damas', 'Leilão'])
+    expect(gameButton('Damas').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByRole('combobox', { name: 'Jogo' })).toBeNull()
 
-    fireEvent.change(select, { target: { value: 'leilao' } })
+    fireEvent.click(gameButton('Leilão'))
     expect(await screen.findByRole('heading', { name: 'Formato da partida' })).toBeTruthy()
     expect(screen.getByText('Leilão / Online')).toBeTruthy()
     expect(screen.getAllByRole<HTMLInputElement>('radio').map(r => r.value)).toEqual(['padrao'])
     expect(checked()).toBe('padrao')
     expect(screen.getByRole('radio', { name: /Padrão/ })).toBeTruthy()
     expect(categoryText()).toBeNull()
-    expect(screen.getByText('Entre na fila para jogar contra outras pessoas em Leilão · Padrão.')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Partida rápida' })).getByText('4 jogadores')).toBeTruthy()
     const seats = screen.getByLabelText<HTMLSelectElement>('Lugares')
     expect([...seats.options].map(o => o.textContent)).toEqual(['3 jogadores', '4 jogadores', '5 jogadores'])
     expect(seats.value).toBe('5')
@@ -423,12 +437,13 @@ describe('lobby', () => {
     expect(within(panel).getByText('1 de 4')).toBeTruthy()
     expect(within(panel).getAllByText('Lugar livre')).toHaveLength(3)
     expect(within(panel).getByText('Compartilhe o link. A partida pode começar com 3 jogadores.')).toBeTruthy()
-    expect(screen.getByLabelText<HTMLSelectElement>('Jogo').disabled).toBe(true)
-    expect(screen.getByLabelText<HTMLSelectElement>('Lugares').disabled).toBe(true)
+    expect(screen.queryByRole('group', { name: 'Escolha um jogo' })).toBeNull()
+    expect(screen.queryByLabelText('Lugares')).toBeNull()
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Fechar sala' }))
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Sua sala' })).toBeNull())
-    expect(screen.getByLabelText<HTMLSelectElement>('Jogo').value).toBe('leilao')
+    await screen.findByRole('heading', { name: 'Lobby de jogos' })
+    expect(location.pathname).toBe('/lobby')
+    expect(gameButton('Leilão').getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Buscar partida' }))
     expect(await screen.findByRole('heading', { name: 'Procurando jogadores…' })).toBeTruthy()
     expect(screen.getByText('Fila Leilão · Padrão. Mantenha esta página aberta; a mesa abrirá automaticamente.')).toBeTruthy()
@@ -437,6 +452,46 @@ describe('lobby', () => {
       'DELETE /api/lobby/room',
       'POST /api/lobby/queue {"game":"leilao","mode":"padrao"}',
     ])
+  })
+
+  it('recupera a sala após recarregar, permite voltar pelo menu e retorna ao lobby quando ela fecha', async () => {
+    const lobbyApi = stubLobby({ ...lobby, room: room() })
+    history.replaceState(null, '', '/room/XYZ')
+    render(<App/>)
+    await screen.findByRole('region', { name: 'Sua sala' })
+    fireEvent.click(screen.getByRole('link', { name: 'Catálogo' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Sala de espera' }))
+    await screen.findByRole('region', { name: 'Sua sala' })
+    lobbyApi.set(lobby)
+    await refresh()
+    await screen.findByRole('heading', { name: 'Lobby de jogos' })
+    expect(location.pathname).toBe('/lobby')
+    expect(lobbyApi.sent).toEqual([])
+  })
+
+  it('prioriza favoritos no lobby e no catálogo sem trocar o jogo selecionado e permite desfavoritar', async () => {
+    let favorite = false
+    catalog = () => json([damas, { ...leilao, favorite }])
+    const methods: string[] = []
+    stubLobby(lobby, {}, async (url, init) => {
+      if (url !== '/api/games/leilao/favorite') throw Error('sem resposta')
+      methods.push(init.method!)
+      favorite = init.method === 'PUT'
+      return new Response(null, { status: 204 })
+    })
+    history.replaceState(null, '', '/lobby')
+    render(<App/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Favoritar Leilão' }))
+    await screen.findByRole('button', { name: 'Remover Leilão dos favoritos', pressed: true })
+    const picker = within(screen.getByRole('group', { name: 'Escolha um jogo' }))
+    expect(picker.getAllByRole('button')[0]).toBe(gameButton('Leilão'))
+    expect(gameButton('Damas').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('link', { name: 'Catálogo' }))
+    expect(screen.getAllByRole('heading', { level: 3 })[0].textContent).toBe('Leilão')
+    fireEvent.click(gameButton('Remover Leilão dos favoritos'))
+    await screen.findByRole('button', { name: 'Favoritar Leilão', pressed: false })
+    expect(screen.getAllByRole('heading', { level: 3 })[0].textContent).toBe('Damas')
+    expect(methods).toEqual(['PUT', 'DELETE'])
   })
 
   it('lista no catálogo só os jogos deste site, com as regras e o atalho para o lobby de cada um', async () => {
@@ -457,7 +512,7 @@ describe('lobby', () => {
     fireEvent.click(links[1])
     expect(await screen.findByRole('heading', { name: 'Formato da partida' })).toBeTruthy()
     expect(location.pathname + location.search).toBe('/lobby?game=leilao')
-    expect(screen.getByLabelText<HTMLSelectElement>('Jogo').value).toBe('leilao')
+    expect(gameButton('Leilão').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('mostra a falha do catálogo e tenta de novo', async () => {
@@ -475,6 +530,25 @@ describe('lobby', () => {
     expect(await screen.findByText('01 jogo')).toBeTruthy()
     expect(screen.queryByText(/Catálogo indisponível/)).toBeNull()
     expect(attempts).toBe(2)
+  })
+
+  it('atualiza o total de salas de cada cartão sem precisar selecionar o jogo', async () => {
+    catalog = () => json([damas, leilao])
+    const roomInfo = { game: 'leilao', mode: 'padrao', host: 'Rui', hostAvatarUrl: null, count: 1, capacity: 5, createdAt: future(0) }
+    publicRooms = [{ ...roomInfo, code: 'A' }]
+    stubLobby(lobby)
+    history.replaceState(null, '', '/lobby')
+    render(<App/>)
+    await screen.findByText('1 sala aberta')
+    expect(within(gameButton('Damas')).getByText('0 salas abertas')).toBeTruthy()
+    expect(within(gameButton('Leilão')).getByText('1 sala aberta')).toBeTruthy()
+    publicRooms.push({ ...roomInfo, code: 'B' })
+    await refresh()
+    expect(await within(gameButton('Leilão')).findByText('2 salas abertas')).toBeTruthy()
+    expect(gameButton('Damas').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('link', { name: 'Catálogo' }))
+    expect(await screen.findByText('2 salas abertas')).toBeTruthy()
+    expect(screen.getByText('0 salas abertas')).toBeTruthy()
   })
 
   it('lista as salas públicas do jogo escolhido e entra numa delas', async () => {
@@ -497,12 +571,12 @@ describe('lobby', () => {
     expect(within(open()).getByText('10 + 5 · 1 de 2 jogadores')).toBeTruthy()
     expect(within(open()).queryByText('Sala de Cris')).toBeNull()
 
-    fireEvent.change(screen.getByLabelText('Jogo'), { target: { value: 'leilao' } })
+    fireEvent.click(gameButton('Leilão'))
     expect(within(open()).queryByText('Sala de Rui')).toBeNull()
     expect(await within(open()).findByText('Sala de Cris')).toBeTruthy()
     expect(within(open()).getByText('Padrão · 2 de 5 jogadores')).toBeTruthy()
 
-    fireEvent.change(screen.getByLabelText('Jogo'), { target: { value: 'damas' } })
+    fireEvent.click(gameButton('Damas'))
     await within(open()).findByText('Sala de Rui')
     fireEvent.click(within(open()).getByRole('button', { name: 'Entrar' }))
     const panel = await screen.findByRole('region', { name: 'Sala de Rui' })
@@ -511,14 +585,15 @@ describe('lobby', () => {
     expect(within(panel).getByText('Anfitrião').closest('li')!.textContent).toContain('Rui')
     expect(within(panel).queryByRole('button', { name: 'Iniciar partida' })).toBeNull()
     expect(within(panel).getByRole('button', { name: 'Sair da sala' })).toBeTruthy()
-    await waitFor(() => expect(within(open()).queryByText('Sala de Rui')).toBeNull())
+    expect(location.pathname).toBe('/room/RUI')
+    expect(screen.queryByRole('region', { name: 'Mesas abertas' })).toBeNull()
 
     lobbyApi.set({ ...lobby, room: { ...joined, checkDeadline: future(60) } })
     await refresh()
     const check = await screen.findByRole('region', { name: 'Confirme para começar.' })
     expect(within(check).getByText('Início da partida')).toBeTruthy()
     fireEvent.click(within(check).getByRole('button', { name: 'Recusar e sair' }))
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Sala de Rui' })).toBeNull())
+    await screen.findByRole('heading', { name: 'Lobby de jogos' })
     expect(location.pathname).toBe('/lobby')
     expect(lobbyApi.sent).toEqual(['POST /api/lobby/rooms/RUI/join', 'POST /api/lobby/decline'])
   })
@@ -574,7 +649,7 @@ describe('convites', () => {
 
     fireEvent.click(enter)
     const panel = await screen.findByRole('region', { name: 'Sala de Rui' })
-    expect(location.pathname).toBe('/lobby')
+    expect(location.pathname).toBe('/room/ABC')
     expect(within(panel).getByText('Sala privada · Damas · 5 + 3')).toBeTruthy()
     expect(within(panel).getByText('O anfitrião inicia a partida; quando ele iniciar, confirme para começar.')).toBeTruthy()
 
@@ -628,9 +703,9 @@ describe('convites', () => {
   it.each<[string, Partial<Lobby>, Partial<RoomDetails>, string[], boolean | null, string]>([
     ['da própria sala', { room: room({ code: 'ABC' }) },
       { own: true, joined: true, host: 'Lia', members: [member('user', 'Lia', { host: true })] },
-      ['Esta é a sua sala. Compartilhe o link com outra pessoa.'], null, 'Ir para o lobby'],
+      ['Esta é a sua sala. Compartilhe o link com outra pessoa.'], null, 'Voltar à sala'],
     ['de quem já está na sala', { room: room({ code: 'ABC', host: false }) },
-      { joined: true, members: [rui, member('user', 'Lia')] }, ['Você já está nesta sala.'], null, 'Ir para o lobby'],
+      { joined: true, members: [rui, member('user', 'Lia')] }, ['Você já está nesta sala.'], null, 'Voltar à sala'],
     ['de uma sala cheia', {}, { members: [rui, member('cris', 'Cris')] }, ['A sala está cheia.'], true, 'Voltar ao lobby'],
     ['de uma sala confirmando o início', {}, { checking: true }, ['A sala está confirmando o início da partida.'], true, 'Voltar ao lobby'],
     ['de quem está na fila', { queue: ticket() }, {}, ['Ao entrar, você sai da fila.'], false, 'Voltar ao lobby'],
@@ -649,7 +724,7 @@ describe('convites', () => {
     const button = screen.queryByRole<HTMLButtonElement>('button', { name: 'Entrar na sala' })
     if (disabled === null) expect(button).toBeNull()
     else await waitFor(() => expect(button!.disabled).toBe(disabled))
-    expect(screen.getByRole('link', { name: back }).getAttribute('href')).toBe('/lobby')
+    expect(screen.getByRole('link', { name: back }).getAttribute('href')).toBe(extra.joined ? '/room/ABC' : '/lobby')
     expect(location.pathname).toBe('/invite/ABC')
   })
 
@@ -679,12 +754,11 @@ describe('convites', () => {
 
     fireEvent.click(enter)
     const panel = await screen.findByRole('region', { name: 'Sala de Cris' })
-    expect(location.pathname).toBe('/lobby')
+    expect(location.pathname).toBe('/room/CRI')
     expect(within(panel).getByText('Sala pública · Leilão · Padrão')).toBeTruthy()
     expect(within(panel).getByText('3 de 5')).toBeTruthy()
     expect(within(panel).getAllByText('Lugar livre')).toHaveLength(2)
-    expect(screen.getByLabelText<HTMLSelectElement>('Jogo').value).toBe('leilao')
-    expect(screen.getByLabelText<HTMLSelectElement>('Jogo').disabled).toBe(true)
+    expect(screen.queryByRole('group', { name: 'Escolha um jogo' })).toBeNull()
     expect(lobbyApi.sent).toEqual(['POST /api/lobby/rooms/CRI/join'])
   })
 })
@@ -972,6 +1046,214 @@ describe('mesa de Damas', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Voltar' }))
     expect(screen.queryByText('Desistir desta partida?')).toBeNull()
     expect(screen.getByRole('button', { name: 'Propor empate' })).toBeTruthy()
+  })
+})
+
+describe('Dixit', () => {
+  const mode: GameMode = { ...auctionMode, id: 'casual', name: 'Casual sem relógio · 30 pts', targetScore: 30, maxSeats: 8 }
+  const phaseClock = '90 s para narrar · 60 s para escolher · 45 s para votar'
+  const game: GameInfo = { id: 'dixit', name: 'Dixit', modeLabel: 'Modo', agreedDraws: true, favorite: false, categories: ['Geral'],
+    modes: [mode,
+      { ...mode, id: 'casual-tempo', phaseClock, name: 'Casual com relógio · 30 pts' },
+      { ...mode, id: 'ranqueada', category: 'Geral', name: 'Ranqueada sem relógio · 30 pts' },
+      { ...mode, id: 'ranqueada-tempo', category: 'Geral', phaseClock, name: 'Ranqueada com relógio · 30 pts' },
+    ].flatMap(m => [m, { ...m, id: `${m.id}-45`, targetScore: 45, baseModeId: m.id, name: m.name.replace('30', '45') }]) }
+  const state: DixitState = { round: 1, phase: 'play', narrator: 1, clue: 'A lua', hand: [3, 5, 7, 9, 11, 13, 15],
+    submitted: 1, table: [], own: [], scores: [0, 0, 0], targetScore: 30, late: [], ballot: null, vote: null,
+    boardSeed: 43, colors: [0, 2, 5], colorEndsAt: null, deal: null, reveal: null, history: [], previous: null,
+    handCounts: [7, 6, 7], plays: [{ seat: 1, at: '2025-12-31T23:59:55Z', count: 1 }], deckCount: 63, discardCount: 0 }
+  const table: Match = { ...auctionMatch, id: 'dx', game: game.id, gameName: game.name, mode: mode.id, modeName: mode.name,
+    seats: auctionMatch.seats.slice(0, 3).map(s => ({ ...s, awaited: s.seat !== 1 })), voteOnAbandonment: true, agreedDraws: true, state }
+  beforeEach(() => { catalog = () => json([damas, game]); history.replaceState(null, '', '/match/dx') })
+
+  it('alterna ranking e relógio independentemente, mantendo lugares e meta da sala', async () => {
+    history.replaceState(null, '', '/lobby?game=dixit')
+    const { sent } = stubLobby(lobby, { 'POST /api/lobby/rooms': () => lobby })
+    render(<App/>)
+    const target = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Meta de pontos' })
+    expect(target.value).toBe('30')
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.getAllByRole('switch')).toHaveLength(2)
+    const rank = screen.getByRole('switch', { name: 'Ranqueada', checked: false })
+    const clock = screen.getByRole('switch', { name: 'Relógio', checked: false })
+    fireEvent.change(target, { target: { value: '45' } })
+    fireEvent.change(screen.getByLabelText('Lugares'), { target: { value: '5' } })
+    fireEvent.click(rank)
+    expect(screen.getByText('Ranqueada sem relógio · 30 pts')).toBeTruthy()
+    fireEvent.click(clock)
+    expect(screen.getByText('Ranqueada com relógio · 30 pts')).toBeTruthy()
+    expect(screen.getByText(phaseClock)).toBeTruthy()
+    fireEvent.click(rank)
+    expect(screen.getByText('Casual com relógio · 30 pts')).toBeTruthy()
+    expect(clock.getAttribute('aria-checked')).toBe('true')
+    expect(target.value).toBe('45')
+    fireEvent.click(screen.getByRole('button', { name: 'Criar sala' }))
+    await waitFor(() => expect(sent).toEqual(['POST /api/lobby/rooms {"game":"dixit","mode":"casual-tempo-45","seats":5,"public":false}']))
+  })
+
+  it('restaura as opções do último modo e trava a escolha na fila de 30 pontos', async () => {
+    history.replaceState(null, '', '/lobby')
+    const { sent } = stubLobby({ ...lobby, last: { game: 'dixit', mode: 'ranqueada-tempo-45' } }, {
+      'POST /api/lobby/queue': (_, value) => ({ ...lobby, queue: ticket(value.mode, value.game) }),
+    })
+    render(<App/>)
+    expect(await screen.findAllByRole('switch', { checked: true })).toHaveLength(2)
+    fireEvent.click(gameButton('Damas'))
+    expect(checked()).toBe('5+0')
+    fireEvent.click(gameButton('Dixit'))
+    fireEvent.change(screen.getByLabelText('Meta de pontos'), { target: { value: '45' } })
+    fireEvent.click(gameButton('Buscar partida'))
+    await screen.findByText('Procurando jogadores…')
+    expect(sent).toEqual(['POST /api/lobby/queue {"game":"dixit","mode":"ranqueada-tempo"}'])
+    expect(screen.getAllByRole<HTMLButtonElement>('switch').every(b => b.disabled)).toBe(true)
+    expect(gameButton('Damas').disabled).toBe(true)
+  })
+
+  it('mostra escolhas simultâneas e permite trocar de pino mesmo com todos prontos', async () => {
+    const colors = { ...state, phase: 'colors', colors: [0, 1, null], colorEndsAt: '2026-01-01T00:00:30Z',
+      clue: null, hand: [], handCounts: [0, 0, 0], deckCount: 84, plays: [], submitted: 0 }
+    const { bodies } = stubTable({ ...table, seat: 2, state: colors }, {
+      '/api/matches/dx/actions': (m, body) => update(m, {}, { state: { ...colors, colors: [0, 1, body.action.color] } }),
+    })
+    render(<App/>)
+    expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Coral · Lia' }, { timeout: 5000 })).disabled).toBe(true)
+    expect(document.querySelector('.dx-south .dx-name')?.textContent).toBe('Cris')
+    fireEvent.click(gameButton('Azul'))
+    await screen.findByRole('button', { name: 'Azul · sua cor', pressed: true })
+    fireEvent.click(gameButton('Menta'))
+    await screen.findByRole('button', { name: 'Menta · sua cor', pressed: true })
+    expect(gameButton('Azul').disabled).toBe(false)
+    expect(screen.getByRole('timer').textContent).toMatch(/^(29|30) s$/)
+    expect(bodies).toEqual([{ action: { kind: 'color', color: 3 } }, { action: { kind: 'color', color: 2 } }])
+  })
+
+  it('abre a carta do narrador com o campo de pista e só mostra os versos das outras mãos', async () => {
+    const clue = { ...state, phase: 'clue', narrator: 0, clue: null, submitted: 0, handCounts: [7, 7, 7], plays: [] }
+    const { bodies } = stubTable({ ...table, state: clue }, {
+      '/api/matches/dx/actions': m => update(m, { 0: { awaited: false } }, { state: { ...state, narrator: 0, own: [3], hand: state.hand.slice(1) } }),
+    })
+    render(<App/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Carta 1' }))
+    const backs = [...document.querySelectorAll<HTMLImageElement>('.dx-opponent img')]
+    expect(backs).toHaveLength(14)
+    expect(backs.every(img => img.src.includes('verso.jpg'))).toBe(true)
+    const dialog = within(screen.getByRole('dialog', { name: 'Dar uma pista' }))
+    expect(dialog.getByAltText('Sua carta escolhida')).toBeTruthy()
+    expect(gameButton('Enviar pista').disabled).toBe(true)
+    fireEvent.change(dialog.getByLabelText('Sua pista'), { target: { value: ' A lua ' } })
+    fireEvent.click(gameButton('Enviar pista'))
+    await screen.findByText('Aguardando as outras cartas.')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(bodies).toEqual([{ action: { kind: 'clue', cards: [3], clue: 'A lua' }, version: 7 }])
+  })
+
+  it('o OK é local, não reinicia o relógio e não reaparece a cada atualização', async () => {
+    const api = stubTable(update(table, { 0: { clockMs: 60000 } }))
+    render(<App/>)
+    const dialog = await screen.findByRole('dialog', { name: '“A lua”' })
+    expect(within(dialog).getByRole('timer').textContent).toBe('1:00')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
+    api.set(update(table, { 0: { clockMs: 53000 } }, { serverNow: '2026-01-01T00:00:07Z' }))
+    refresh()
+    await waitFor(() => expect(screen.getByRole('timer').textContent).toBe('0:53'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('heading', { name: '“A lua”' })).toBeTruthy()
+    expect(api.posts).toEqual([])
+  })
+
+  it('joga duas cartas, bloqueia os próprios votos e oferece desistência coletiva', async () => {
+    const { bodies } = stubTable(table, {
+      '/api/matches/dx/actions': m => update(m, {}, { state: { ...state, phase: 'vote', own: [3, 7], table: [7, 6, 3, 2, 1],
+        submitted: 5, hand: [5, 9, 11, 13, 15], handCounts: [5, 6, 5] } }),
+    })
+    render(<App/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' }))
+    fireEvent.click(gameButton('Carta 1'))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Enviar cartas (1/2)' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Carta 3' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar cartas (2/2)' }))
+    const own = await screen.findAllByRole<HTMLButtonElement>('button', { name: /· Sua carta/ })
+    expect(own.map(b => b.disabled)).toEqual([true, true])
+    fireEvent.click(screen.getByRole('button', { name: 'Carta 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar voto' }))
+    const clueAt = state.plays[0].at
+    await waitFor(() => expect(bodies).toEqual([{ action: { kind: 'play', cards: [3, 7], clueAt } }, { action: { kind: 'vote', card: 6, clueAt } }]))
+    expect(screen.queryByRole('button', { name: 'Desistir' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Propor desistência coletiva' })).toBeTruthy()
+  })
+
+  it('recebe a votação de desistência acima da mesa e mantém a seleção de cartas ao recusar', async () => {
+    const api = stubTable(table, {
+      '/api/matches/dx/draw/decline': m => update(m, { 0: { drawDeclined: true }, 1: { drawOffered: false } }),
+    })
+    render(<App/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' }, { timeout: 5000 }))
+    fireEvent.click(gameButton('Carta 1'))
+    api.set(update(api.get(), { 1: { drawOffered: true } }))
+    await refresh()
+    const offer = await screen.findByRole('group', { name: 'Rui propôs desistência coletiva.' })
+    expect(offer.compareDocumentPosition(gameButton('Ampliar tabuleiro')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(gameButton('Sair da partida').closest('.dx-controls')).toBeTruthy()
+    fireEvent.click(within(offer).getByRole('button', { name: 'Recusar' }))
+    await waitFor(() => expect(offer.isConnected).toBe(false))
+    expect(gameButton('Carta 1').getAttribute('aria-pressed')).toBe('true')
+    expect(api.posts).toEqual(['/api/matches/dx/draw/decline'])
+  })
+
+  it('move só o pedido de revanche recebido para cima do tabuleiro até o jogador responder', async () => {
+    const ended = finished(table, [{}, {}, { online: true }], { state: { ...state, phase: 'end', hand: [] }, canRematch: true })
+    const api = stubTable(ended, {
+      '/api/matches/dx/rematch': m => update(m, { 0: { rematch: true } }),
+    })
+    render(<App/>)
+    expect((await screen.findByRole('button', { name: 'Revanche' }, { timeout: 5000 })).closest('.dx-controls')).toBeTruthy()
+    api.set(update(ended, { 1: { rematch: true } }))
+    await refresh()
+    const offer = await screen.findByRole('group', { name: 'Rui quer revanche.' })
+    expect(offer.compareDocumentPosition(gameButton('Ampliar tabuleiro')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(within(offer).getByRole('button', { name: 'Aceitar' }))
+    await screen.findByText('Revanche enviada. Aguardando Cris…')
+    expect(offer.isConnected).toBe(false)
+    expect(api.posts).toEqual(['/api/matches/dx/rematch'])
+  })
+
+  it('abre o aviso de abandono sem permitir confirmar antes dos 15 segundos', async () => {
+    const delayed = { ...state, late: [{ target: 2, retryAt: null, confirmAt: null }] }
+    const { bodies } = stubTable({ ...table, state: delayed }, {
+      '/api/matches/dx/actions': m => update(m, {}, { state: { ...delayed, late: [{ target: 2, retryAt: null, confirmAt: '2026-01-01T00:00:15Z' }] } }),
+    })
+    render(<App/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Propor eliminação de Cris' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Propor eliminação de Cris?' })
+    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: /Abrir votação/ }).disabled).toBe(true)
+    expect(bodies).toEqual([{ action: { kind: 'warn', target: 2 }, version: 7 }])
+  })
+
+  it('respeita a contagem na reconexão e celebra os primeiros sem cobrir a mesa com o diálogo genérico', async () => {
+    const result = { round: 1, clue: 'A lua', narrator: 1, gains: [5, 4, 0], bonuses: [1, 0, 0], votes: [6, null, 7],
+      cards: [7, 6, 3, 2, 1].map((card, i) => ({ card, owner: [0, 1, 0, 2, 2][i] })) }
+    const revealing = { ...state, phase: 'reveal', previous: result, history: [result], scores: [5, 4, 0],
+      submitted: 5, table: result.cards.map(c => c.card), reveal: { order: [0, 2], intervalMs: 750,
+        startedAt: '2026-01-01T00:00:00Z', resultsAt: '2026-01-01T00:00:01.500Z', endsAt: '2026-01-01T00:00:11.500Z' } }
+    const api = stubTable({ ...table, state: revealing, serverNow: '2026-01-01T00:00:00.800Z' })
+    render(<App/>)
+    await screen.findByText('Lia votou na carta 2.')
+    expect(screen.queryByRole('timer')).toBeNull()
+    expect(screen.queryByText('4 por narração')).toBeNull()
+    api.set(update(api.get(), {}, { serverNow: '2026-01-01T00:00:01.500Z' }))
+    refresh()
+    expect((await screen.findByRole('timer')).textContent).toBe('10 s')
+    expect(screen.getByText('4 por acerto + 1 por voto')).toBeTruthy()
+    expect(screen.getByLabelText('Cris votou na carta 1')).toBeTruthy()
+    api.set(finished(api.get(), [{ place: 1, outcome: 'win' }, { place: 1, outcome: 'win' }, { place: 3, outcome: 'loss' }], {
+      state: { ...revealing, phase: 'end', hand: [], scores: [33, 31, 18] }, serverNow: '2026-01-01T00:00:03.000Z', canRematch: true,
+    }))
+    refresh()
+    await screen.findByRole('heading', { name: 'Lia e Rui' })
+    expect(document.querySelectorAll('.dx-jump')).toHaveLength(2)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Revanche' })).toBeTruthy()
   })
 })
 
@@ -1337,6 +1619,18 @@ describe('perfis e histórico', () => {
 })
 
 describe('recursos compartilhados', () => {
+  it('não volta a animação da mesa quando uma leitura chega depois do quadro que já foi exibido', () => {
+    vi.useFakeTimers()
+    const { result, rerender } = renderHook(({ server, received }) => server + useElapsed(3000, received, 50, server),
+      { initialProps: { server: 1000, received: performance.now() } })
+    act(() => { vi.advanceTimersByTime(400) })
+    expect(result.current).toBe(1400)
+    rerender({ server: 1320, received: performance.now() })
+    expect(result.current).toBe(1400)
+    act(() => { vi.advanceTimersByTime(100) })
+    expect(result.current).toBe(1420)
+  })
+
   it('não troca um resultado de mutação por uma leitura anterior mais lenta', async () => {
     let finish!: (response: Response) => void
     serve(() => new Promise<Response>(resolve => { finish = resolve }))
