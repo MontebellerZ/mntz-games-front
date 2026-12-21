@@ -1,0 +1,24 @@
+.git
+.github
+.vscode
+.idea
+docs
+node_modules
+dist
+dist-ssr
+coverage
+Dockerfile
+.dockerignore
+*.md
+
+# Local configuration and credentials
+.env
+.env.*
+*.local
+*.pem
+*.key
+*.crt
+*.pfx
+
+# Logs
+*.log

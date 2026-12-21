@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import type { CheckersState } from '../src/games/checkers/rules'
 import type { State as DixitState } from '../src/games/dixit/timeline'
@@ -1064,6 +1064,9 @@ describe('Dixit', () => {
     handCounts: [7, 6, 7], plays: [{ seat: 1, at: '2025-12-31T23:59:55Z', count: 1 }], deckCount: 63, discardCount: 0 }
   const table: Match = { ...auctionMatch, id: 'dx', game: game.id, gameName: game.name, mode: mode.id, modeName: mode.name,
     seats: auctionMatch.seats.slice(0, 3).map(s => ({ ...s, awaited: s.seat !== 1 })), voteOnAbandonment: true, agreedDraws: true, state }
+  // The table is a lazy chunk (src/games/dixit/client.ts) whose first import takes seconds under load. Loaded here, that
+  // time no longer runs down the clocks or the default waits of whichever test happens to render the table first.
+  beforeAll(async () => { await import('../src/games/dixit/Table') })
   beforeEach(() => { catalog = () => json([damas, game]); history.replaceState(null, '', '/match/dx') })
 
   it('alterna ranking e relógio independentemente, mantendo lugares e meta da sala', async () => {
