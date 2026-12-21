@@ -4,9 +4,10 @@ export type Clock = { initialMs: number; incrementMs: number }
 export type GameMode = {
   id: string; name: string; category: string | null; clock: Clock | null
   minSeats: number; maxSeats: number; queueSeats: number
+  targetScore?: number | null; baseModeId?: string | null; phaseClock?: string | null
 }
 /** Server catalog entry; `categories` are the separate ratings of the game (empty: no ranking). */
-export type GameInfo = { id: string; name: string; modeLabel: string; modes: GameMode[]; categories: string[]; agreedDraws: boolean }
+export type GameInfo = { id: string; name: string; modeLabel: string; modes: GameMode[]; categories: string[]; agreedDraws: boolean; favorite: boolean }
 export type Season = { id: number; startsOn: string; endsOn: string | null }
 export type Rank = {
   category: string; games: number; league: string | null; division: number | null; pdl: number | null
@@ -52,6 +53,7 @@ export type Match<S = unknown> = {
   seat: number | null; seats: SeatView[]; state: S; serverNow: string; version: number
   finishedAt: string | null; reason: string | null; graceMs: number; agreedDraws: boolean
   rematchId: string | null; rematchDeclined: boolean; canRematch: boolean; rating: RatingResult | null
+  voteOnAbandonment?: boolean
 }
 export type HistoryOpponent = {
   id: string; name: string; avatarUrl: string | null; seat: number; place: number | null; outcome: Outcome | null; left: boolean

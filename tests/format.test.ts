@@ -81,7 +81,7 @@ describe('catálogo de jogos', () => {
   const mode = (id: string, clock: GameMode['clock'], seats: [number, number] = [2, 2]): GameMode =>
     ({ id, name: id, category: null, clock, minSeats: seats[0], maxSeats: seats[1], queueSeats: seats[1] })
   const game: GameInfo = {
-    id: 'x', name: 'X', modeLabel: 'Ritmo', categories: [], agreedDraws: true,
+    id: 'x', name: 'X', modeLabel: 'Ritmo', categories: [], agreedDraws: true, favorite: false,
     modes: [mode('3+0', { initialMs: 180000, incrementMs: 0 }), mode('5+0', { initialMs: 300000, incrementMs: 0 }), mode('livre', null)],
   }
 

@@ -1,15 +1,20 @@
 import mountains from '../assets/brand/montanhas-background.png'
 import logoLight from '../assets/brand/monteverso-logo-light.svg'
-import { useGames, type Game } from './games'
+import { FavoriteButton } from './FavoriteButton'
+import { useGameCards, useGames, type Game } from './games'
 import { Eyebrow, Icon, Link, Loading, Notice, PageTitle } from './ui'
 
-function GameCard({ game }: { game: Game }) {
+function GameCard({ game }: { game: Game & { roomCountText: string } }) {
   const { card } = game.client
   return <article className="game-card">
+    <FavoriteButton game={game}/>
     <div className="game-print" aria-hidden="true"><span className="print-n">{card.serial}</span><card.Art/><span className="print-caption">{card.series}</span></div>
     <div className="game-info"><div className="game-tags"><span className="pill online"><i /> Disponível</span><span className="data-label">{card.tag.toUpperCase()}</span></div>
       <h3>{game.name}</h3><p>{card.summary}</p>
-      <div className="facts"><span><Icon name="users" size={16}/>{card.players}</span><span><Icon name="clock" size={16}/>{card.duration}</span></div>
+      <div className="facts">
+        <span><Icon name="users" size={16}/>{card.players}</span><span><Icon name="clock" size={16}/>{card.duration}</span>
+        <span className="open-room-count"><Icon name="home" size={16}/>{game.roomCountText}</span>
+      </div>
       <Link className="text-link" href={`/lobby?game=${encodeURIComponent(game.id)}`}>Entrar no lobby <Icon name="arrow" size={16} /></Link>
     </div>
   </article>
@@ -20,7 +25,7 @@ function useCatalog() {
   const { list, error, reload } = useGames()
   const fallback = !list ? error ? <Notice bad>{error} <button className="inline" onClick={reload}>Tentar novamente</button></Notice> :
     <Loading text="Carregando os jogos…"/> : !list.length ? <Notice>Nenhum jogo disponível no momento.</Notice> : null
-  return { list: list ?? [], fallback }
+  return { list: useGameCards(list ?? []), fallback }
 }
 
 export function Home() {

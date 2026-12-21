@@ -23,13 +23,13 @@ function RankProgress({ rank }: { rank: Rank }) {
   </>
 }
 
-export function MatchRating({ rating }: { rating: RatingResult }) {
+export function MatchRating({ rating, voteOnAbandonment }: { rating: RatingResult; voteOnAbandonment?: boolean }) {
   const { rank, pdlChange } = rating
   return <div className="match-rating">
     <small>Temporada {rating.season} · {rank.category}</small>
     <RankProgress rank={rank}/>
     {pdlChange !== null && <strong className={pdlChange < 0 ? 'loss' : 'gain'}>{pdlChange > 0 && '+'}{pdlChange} PDL</strong>}
-    {rating.abandoned && <small>Penalidade por desconexão aplicada.</small>}
+    {rating.abandoned && <small>{voteOnAbandonment ? 'Penalidade por abandono aplicada.' : 'Penalidade por desconexão aplicada.'}</small>}
   </div>
 }
 

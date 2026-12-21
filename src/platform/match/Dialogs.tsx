@@ -4,7 +4,7 @@ import type { GameClient } from '../games'
 import { PlayerAvatar } from '../PlayerAvatar'
 import { MatchRating } from '../Ratings'
 import { Icon, Link } from '../ui'
-import { outcomeLabel, points, reasonText } from './format'
+import { exitWarning, outcomeLabel, points, reasonText } from './format'
 import { Rematch } from './Rematch'
 import { SeatName } from './SeatCard'
 
@@ -37,7 +37,7 @@ export function EndDialog({ match, client, busy, send, onClose }: {
       <h2 id="end-title">{outcomeLabel(me, match.seats.length)}</h2><p>{reasonText(match.reason)}</p>
     </header>
     <div className="end-body">
-      {match.rating && <MatchRating rating={match.rating}/>}
+      {match.rating && <MatchRating rating={match.rating} voteOnAbandonment={match.voteOnAbandonment}/>}
       {scored && <div className="end-score"><span className="data-label">Placar do confronto</span>
         {other ? <div className="end-players"><div className="end-player">{player(me)}</div>
           <div className="end-points"><strong>{points(me.score!)}</strong><span aria-hidden="true">–</span><strong>{points(other.score!)}</strong></div>
@@ -52,7 +52,7 @@ export function EndDialog({ match, client, busy, send, onClose }: {
   </dialog>
 }
 
-export function LeaveDialog({ two, onStay, onLeave, busy }: { two: boolean; onStay: () => void; onLeave: () => void; busy: boolean }) {
+export function LeaveDialog({ match, onStay, onLeave, busy }: { match: Match; onStay: () => void; onLeave: () => void; busy: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current
@@ -61,7 +61,7 @@ export function LeaveDialog({ two, onStay, onLeave, busy }: { two: boolean; onSt
   return <dialog ref={ref} className="leave-dialog" aria-labelledby="leave-title" aria-describedby="leave-text" onClose={onStay}
     onCancel={event => { if (busy) event.preventDefault() }}>
     <h2 id="leave-title">Sair da partida?</h2>
-    <p id="leave-text">{two ? 'Sair agora encerrará a partida e contará como derrota por desistência.' :
+    <p id="leave-text">{match.voteOnAbandonment ? exitWarning(match) : match.seats.length === 2 ? 'Sair agora encerrará a partida e contará como derrota por desistência.' :
       'Sair agora contará como desistência: você ficará em último lugar e a partida seguirá sem você.'}</p>
     <div className="leave-actions"><button type="button" className="btn primary" autoFocus disabled={busy} onClick={() => ref.current?.close()}>Continuar na partida</button>
       <button type="button" className="btn quiet" disabled={busy} onClick={onLeave}>Sair da partida</button></div>
