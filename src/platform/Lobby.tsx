@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, errorText, type GameMode, type Lobby as LobbyData, type PublicRoom, type Room, type RoomDetails, type RoomMember } from './api'
 import { FavoriteButton } from './FavoriteButton'
 import { defaultMode, findMode, pace, useGameCards, useGames, type Game } from './games'
@@ -58,11 +58,11 @@ function useDeadline(deadline: string, onEnd: () => void) {
 const label = (game: Game | undefined, room: { game: string; mode: string }) =>
   `${game?.name ?? room.game} · ${findMode(game, room.mode)?.name ?? room.mode}`
 
-export function Lobby({ resource, code, game, waiting }: { resource: LobbyResource; code?: string; game?: string; waiting: boolean }) {
+export function Lobby({ resource, code, game, category, waiting }: { resource: LobbyResource; code?: string; game?: string; category?: string; waiting: boolean }) {
   if (code) return <RoomInvite resource={resource} code={code}/>
   if (waiting) return <WaitingRoom resource={resource}/>
   if (resource.data?.room?.code) return <Loading text="Abrindo sala…"/>
-  return <Tables resource={resource} initialGame={game}/>
+  return <Tables resource={resource} initialGame={game} initialCategory={category}/>
 }
 
 function useActivityFocus(id?: string | null) {
@@ -138,7 +138,7 @@ function RoomPanel({ room, game, busy, act }: { room: Room; game: Game | undefin
     <div className="copy-field"><label htmlFor={field}>Link da sala</label><span className="copy-row"><input id={field} ref={input} value={url} readOnly onFocus={e => e.currentTarget.select()}/><button type="button" className="btn quiet" onClick={() => void copy()}><Icon name="copy"/>Copiar</button></span></div>
     <h3 className="room-count">Jogadores <span>{room.count} de {room.capacity}</span></h3>
     <ul className="room-members">{room.members.map(m => <Member key={m.id} member={m} checking={checking}/>)}
-      {Array.from({ length: free }, (_, i) => <li key={`free-${i}`} className="room-member free"><span className="free-seat" aria-hidden="true"/>Lugar livre</li>)}</ul>
+      {free > 0 && <li className="room-member free"><span className="free-seat" aria-hidden="true"/>{free} {free === 1 ? 'lugar livre' : 'lugares livres'}</li>}</ul>
     <div className="buttons">{room.host && <button type="button" className="btn primary" disabled={busy || checking || room.count < room.minSeats} onClick={() => void act('/lobby/room/start', 'POST')}><Icon name="play"/>Iniciar partida</button>}
       <button type="button" className="btn quiet" disabled={busy} onClick={() => void act('/lobby/room', 'DELETE')}>{room.host ? 'Fechar sala' : 'Sair da sala'}</button></div>
   </section>
@@ -203,7 +203,7 @@ function ModePicker({ game, mode, locked, pick }: {
   // Only replace the mode list when both switches uniquely identify every queue mode.
   const switches = options.length === 4 && otherRank && otherClock && alternative(!ranked, !timed)
   const title = `${game.modeLabel} da partida`
-  return <section className="panel lobby-settings" aria-label={title}>
+  return <section className="lobby-settings" aria-label={title}>
     <div className="rhythm-panel">
       <Eyebrow>{game.name} / Online</Eyebrow><h2>{title}</h2>
       {!switches && mode.category && <p>Categoria: <strong>{mode.category}</strong>. Cada categoria tem sua própria classificação.</p>}
@@ -227,7 +227,7 @@ function ModePicker({ game, mode, locked, pick }: {
   </section>
 }
 
-function Tables({ resource, initialGame }: { resource: LobbyResource; initialGame?: string }) {
+function Tables({ resource, initialGame, initialCategory }: { resource: LobbyResource; initialGame?: string; initialCategory?: string }) {
   const { data, error: loadError, reload } = resource
   const games = useGames()
   const { busy, act } = useLobbyActions(resource)
@@ -236,12 +236,15 @@ function Tables({ resource, initialGame }: { resource: LobbyResource; initialGam
   const [seats, setSeats] = useState<number | null>(null)
   const [target, setTarget] = useState<number | null>(null)
   const [publicRoom, setPublicRoom] = useState(false)
+  const [creating, setCreating] = useState(false)
   const list = games.list ?? []
   // Queue proposals stay in the lobby, unlike rooms with an invitation code.
   const current = data?.queue ?? data?.room
   const last = data?.last
   const game = list.find(g => g.id === current?.game) ?? list.find(g => g.id === picked) ?? list.find(g => g.id === last?.game) ?? list[0]
+  const categoryMode = game?.id === initialGame && initialCategory ? game.modes.find(m => m.category === initialCategory) : undefined
   const selected = game && (findMode(game, current?.game === game.id ? current.mode : modes[game.id]) ??
+    (game.id === initialGame && !modes[game.id] ? categoryMode : undefined) ??
     defaultMode(game, last?.game === game.id ? last.mode : undefined))
   const mode = findMode(game, selected?.baseModeId ?? selected?.id)
   const variants = game && mode ? game.modes.filter(m => m.id === mode.id || m.baseModeId === mode.id) : []
@@ -269,31 +272,63 @@ function Tables({ resource, initialGame }: { resource: LobbyResource; initialGam
       </div>}
       <GamePicker games={list} selected={game} locked={locked}
         pick={id => { setPicked(id); setSeats(null); setTarget(null) }}/>
-      <ModePicker game={game} mode={mode} locked={locked} pick={id => setModes({ ...modes, [game.id]: id })}/>
-      <div className="lobby-layout">
-      <section className="panel queue-panel" aria-labelledby="queue-title">
-        <div className="panel-heading"><span className="icon-tile"><Icon name="bolt" size={22}/></span>
-          <div><Eyebrow>Fila automática</Eyebrow><h2 id="queue-title">Partida rápida</h2></div></div>
-        <p>Entre na fila e confirme quando a mesa estiver pronta.</p>
-        <div className="queue-summary" aria-live="polite"><span><Icon name="users" size={17}/>{mode.queueSeats} jogadores</span>
-          <span><Icon name="layers" size={17}/>{mode.name}</span></div>
-        <button type="button" className="btn primary wide" disabled={locked} onClick={() => void act('/lobby/queue', 'POST', { game: game.id, mode: mode.id })}>Buscar partida<Icon name="arrow"/></button>
-      </section>
-      <section className="panel send-panel" aria-labelledby="create-title">
-        <div className="panel-heading"><span className="icon-tile"><Icon name="home" size={22}/></span>
-          <div><Eyebrow>Convite por link</Eyebrow><h2 id="create-title">Sala personalizada</h2></div></div>
-        <div className="room-options">
-          {mode.minSeats < mode.maxSeats && <label>Lugares<select value={capacity} disabled={locked} onChange={e => setSeats(Number(e.target.value))}>
-            {Array.from({ length: mode.maxSeats - mode.minSeats + 1 }, (_, i) => mode.minSeats + i).map(n => <option key={n} value={n}>{n} jogadores</option>)}</select></label>}
-          {roomMode.targetScore && <label>Meta de pontos<select value={roomMode.targetScore} disabled={locked} onChange={e => setTarget(Number(e.target.value))}>
-            {variants.map(m => m.targetScore!).sort((a, b) => a - b).map(n => <option key={n} value={n}>{n} pontos</option>)}</select></label>}
-          <label className="check-option"><input type="checkbox" checked={publicRoom} disabled={locked} onChange={e => setPublicRoom(e.target.checked)}/>
-            <span>Sala pública<small>{publicRoom ? 'Qualquer pessoa pode entrar pelo lobby.' : 'Desmarcada, a sala é acessível apenas por convite.'}</small></span></label>
-        </div>
-        <button type="button" className="btn dark wide" disabled={locked} onClick={() => void act('/lobby/rooms', 'POST', { game: game.id, mode: roomMode.id, seats: capacity, public: publicRoom })}><Icon name="link"/>Criar sala</button>
-      </section></div>
-      <PublicRooms key={game.id} game={game} blocked={active} busy={busy} act={act}/></>}
+      <div className="lobby-stage">
+        <aside className="panel lobby-play" aria-label="Jogar">
+          <ModePicker game={game} mode={mode} locked={locked} pick={id => setModes({ ...modes, [game.id]: id })}/>
+          <section className="play-quick" aria-labelledby="queue-title">
+            <div className="play-heading"><span className="icon-tile"><Icon name="bolt" size={20}/></span>
+              <div><h3 id="queue-title">Partida rápida</h3><p>Entre na fila e confirme quando a mesa estiver pronta.</p></div></div>
+            <div className="queue-summary" aria-live="polite"><span><Icon name="users" size={17}/>{mode.queueSeats} jogadores</span>
+              <span><Icon name="layers" size={17}/>{mode.name}</span></div>
+            <button type="button" className="btn primary wide" disabled={locked} onClick={() => void act('/lobby/queue', 'POST', { game: game.id, mode: mode.id })}>Buscar partida<Icon name="arrow"/></button>
+          </section>
+          <div className="play-divider" aria-hidden="true"><span>ou</span></div>
+          <button type="button" className="btn quiet wide play-create" aria-describedby="create-hint" disabled={locked} onClick={() => setCreating(true)}>
+            <Icon name="link"/>Criar sala</button>
+          <p className="play-hint" id="create-hint">Convide por link e personalize a mesa.</p>
+        </aside>
+        <PublicRooms key={game.id} game={game} blocked={active} busy={busy} act={act}/>
+      </div>
+      {creating && !active && <RoomDialog game={game} mode={roomMode} onClose={() => setCreating(false)}
+        create={async () => { if (await act('/lobby/rooms', 'POST', { game: game.id, mode: roomMode.id, seats: capacity, public: publicRoom })) setCreating(false) }}>
+        {mode.minSeats < mode.maxSeats && <label>Lugares<select value={capacity} onChange={e => setSeats(Number(e.target.value))}>
+          {Array.from({ length: mode.maxSeats - mode.minSeats + 1 }, (_, i) => mode.minSeats + i).map(n => <option key={n} value={n}>{n} jogadores</option>)}</select></label>}
+        {roomMode.targetScore && <label>Meta de pontos<select value={roomMode.targetScore} onChange={e => setTarget(Number(e.target.value))}>
+          {variants.map(m => m.targetScore!).sort((a, b) => a - b).map(n => <option key={n} value={n}>{n} pontos</option>)}</select></label>}
+        <label className="check-option"><input type="checkbox" checked={publicRoom} onChange={e => setPublicRoom(e.target.checked)}/>
+          <span>Sala pública<small>{publicRoom ? 'Qualquer pessoa pode entrar pelo lobby.' : 'Desmarcada, a sala é acessível apenas por convite.'}</small></span></label>
+      </RoomDialog>}
+    </>}
   </>
+}
+
+function RoomDialog({ game, mode, create, onClose, children }: {
+  game: Game; mode: GameMode; create: () => Promise<unknown>; onClose: () => void; children: ReactNode
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [sending, setSending] = useState(false)
+  useEffect(() => {
+    const dialog = ref.current
+    if (dialog && !dialog.open) dialog.showModal()
+  }, [])
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setSending(true)
+    try { await create() } finally { setSending(false) }
+  }
+  return <dialog ref={ref} className="leave-dialog room-dialog" aria-labelledby="create-title" onClose={onClose}
+    onCancel={event => { if (sending) event.preventDefault() }}>
+    <form onSubmit={e => void submit(e)}>
+      <div className="panel-heading"><span className="icon-tile"><Icon name="home" size={22}/></span>
+        <div><Eyebrow>Convite por link</Eyebrow><h2 id="create-title">Sala personalizada</h2></div></div>
+      <p className="room-dialog-mode"><strong>{game.name}</strong> · {mode.name}<small>{pace(mode)}</small></p>
+      <fieldset className="room-options" disabled={sending}><legend className="sr-only">Opções da sala</legend>{children}</fieldset>
+      <div className="leave-actions">
+        <button type="button" className="btn quiet" disabled={sending} onClick={() => ref.current?.close()}>Cancelar</button>
+        <button type="submit" className="btn dark" disabled={sending}><Icon name="link"/>Criar sala</button>
+      </div>
+    </form>
+  </dialog>
 }
 
 /** The page behind a room link: who invites, the game, the seats taken, and the way in. */
@@ -322,6 +357,7 @@ function RoomInvite({ resource, code }: { resource: LobbyResource; code: string 
         <div><dt>{game?.modeLabel ?? 'Modo'}</dt><dd>{mode?.name ?? details.mode}{mode && <small>{pace(mode)}</small>}</dd></div>
         <div><dt>Jogadores</dt><dd>{details.members.length} de {details.capacity}</dd></div>
       </dl>
+      {!details.joined && <button type="button" className="btn primary invite-join" disabled={!data || busy || details.checking || full || Boolean(data.matchId || room.error)} onClick={() => void join()}>{busy ? 'Aguarde…' : 'Entrar na sala'}<Icon name="arrow"/></button>}
       <ul className="room-members">{details.members.map(m => <Member key={m.id} member={m} checking={details.checking}/>)}</ul>
       <p>Ao entrar, você aguarda na sala até o anfitrião iniciar a partida.{!details.public && ` O link vale até ${until(details.expiresAt)}.`}</p></>}
       {!details && !room.error && <Loading text="Abrindo convite…"/>}
@@ -331,6 +367,5 @@ function RoomInvite({ resource, code }: { resource: LobbyResource; code: string 
       {details && !details.joined && (details.checking ? <Notice>A sala está confirmando o início da partida.</Notice> : full && <Notice>A sala está cheia.</Notice>)}
       {elsewhere && <Notice>Ao entrar, você sai {elsewhere}.</Notice>}
       {data?.matchId && <Notice>Você já tem uma partida em andamento. <Link href={`/match/${encodeURIComponent(data.matchId)}`}>Voltar à mesa</Link></Notice>}
-      <div className="buttons">{details && !details.joined && <button type="button" className="btn primary" disabled={!data || busy || details.checking || full || Boolean(data.matchId || room.error)} onClick={() => void join()}>{busy ? 'Aguarde…' : 'Entrar na sala'}<Icon name="arrow"/></button>}
-        <Link className="btn quiet" href={details?.joined ? `/room/${encodeURIComponent(code)}` : '/lobby'} onClick={forgetInvite}>{details?.joined ? 'Voltar à sala' : 'Voltar ao lobby'}</Link></div></section></>
+      <div className="buttons"><Link className="btn quiet" href={details?.joined ? `/room/${encodeURIComponent(code)}` : '/lobby'} onClick={forgetInvite}>{details?.joined ? 'Voltar à sala' : 'Voltar ao lobby'}</Link></div></section></>
 }

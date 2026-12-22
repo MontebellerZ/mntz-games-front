@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type Dispatch, type FormEvent, type PointerEvent, type SetStateAction } from 'react'
 import { api, errorText, RequestError, type User } from '../../api'
 import { notifications } from '../../notifications'
-import { Icon, Link, Notice, PageTitle, PasswordInput } from '../../ui'
+import { Icon, Link, Notice, PasswordInput } from '../../ui'
 import { PlayerAvatar } from '../../PlayerAvatar'
+import { ProfileBackground, ProfileCard } from './ProfileCard'
 
 const RESEND_SECONDS = 60
 const clean = (value: string) => value.trim().replace(/\s+/g, ' ')
@@ -26,23 +27,17 @@ const imageFields = {
   avatar: { key: 'avatarUrl', title: 'Foto de perfil', noun: 'foto', maxMb: 10,
     help: 'A foto aparece junto ao seu nome no site.', saved: 'Foto de perfil atualizada.', removed: 'Foto de perfil removida.' },
   banner: { key: 'bannerUrl', title: 'Banner de perfil', noun: 'banner', maxMb: 15,
-    help: 'O banner será exibido na proporção 3:1.', saved: 'Banner de perfil atualizado.', removed: 'Banner de perfil removido.' },
+    help: 'O banner será exibido na proporção 4:1.', saved: 'Banner de perfil atualizado.', removed: 'Banner de perfil removido.' },
 } as const
 const cropZoom = { min: 1000, max: 3000, step: 25 }
 
-function ProfileImages({ user, onUser }: Props) {
+function ProfileImages({ user, onUser, onEditBackground }: Props & { onEditBackground: () => void }) {
   const [editing, setEditing] = useState<keyof typeof imageFields | null>(null)
-  return <div className="profile-images">
-    {user.bannerUrl && <img className="profile-images-banner" src={user.bannerUrl} alt="Banner de perfil"/>}
-    <button type="button" className="profile-image-edit banner-edit" aria-label="Alterar banner de perfil"
-      title="Alterar banner de perfil" onClick={() => setEditing('banner')}><Icon name="pencil" size={21}/></button>
-    <div className="profile-images-avatar">
-      <PlayerAvatar name={user.name} src={user.avatarUrl}/>
-      <button type="button" className="profile-image-edit" aria-label="Alterar foto de perfil"
-        title="Alterar foto de perfil" onClick={() => setEditing('avatar')}><Icon name="pencil" size={21}/></button>
-    </div>
+  return <>
+    <ProfileCard name={user.name} avatarUrl={user.avatarUrl} bannerUrl={user.bannerUrl} own
+      onEditAvatar={() => setEditing('avatar')} onEditBanner={() => setEditing('banner')} onEditBackground={onEditBackground}/>
     {editing && <ProfileImageDialog key={editing} kind={editing} user={user} onUser={onUser} onClose={() => setEditing(null)}/>}
-  </div>
+  </>
 }
 
 function ProfileImageDialog({ user, onUser, kind, onClose }: Props & { kind: keyof typeof imageFields; onClose: () => void }) {
@@ -151,7 +146,7 @@ function ProfileImageDialog({ user, onUser, kind, onClose }: Props & { kind: key
   const src = preview ?? current
   const titleId = `${inputId}-title`
   const cropHelpId = `${inputId}-crop-help`
-  const ratio = kind === 'banner' ? 3 : 1
+  const ratio = kind === 'banner' ? 4 : 1
   const zoom = crop.zoom / 1000
   const widthRatio = dimensions ? Math.max(1, dimensions.width / (dimensions.height * ratio)) * zoom : 1
   const heightRatio = dimensions ? Math.max(1, dimensions.height * ratio / dimensions.width) * zoom : 1
@@ -204,12 +199,8 @@ function ProfileImageDialog({ user, onUser, kind, onClose }: Props & { kind: key
     <form onSubmit={submit}>
       <h2 id={titleId}>{title}</h2>
       <p className="field-help">PNG ou JPEG de até {maxMb} MB. {help}</p>
-      {kind === 'banner' ? <div className="profile-images profile-banner-preview">
-        {preview ? cropImage : src && <img className="profile-images-banner" src={src} alt="Prévia do banner de perfil"/>}
-        <div className="profile-images-avatar profile-preview-avatar"><PlayerAvatar name={user.name} src={user.avatarUrl}/></div>
-        <button type="button" className="profile-image-edit banner-edit" disabled={busy}
-          aria-label="Selecionar banner de perfil" title="Selecionar banner de perfil" onClick={() => input.current?.click()}><Icon name="pencil" size={21}/></button>
-      </div> : <div className="profile-avatar-preview">
+      {kind === 'banner' ? <ProfileCard name={user.name} avatarUrl={user.avatarUrl} bannerUrl={src} own
+        className="profile-banner-preview" bannerContent={preview ? cropImage : undefined}/> : <div className="profile-avatar-preview">
         {preview ? cropImage : <PlayerAvatar name={user.name} src={src}/>}
         <button type="button" className="profile-image-edit" disabled={busy}
           aria-label="Selecionar foto de perfil" title="Selecionar foto de perfil" onClick={() => input.current?.click()}><Icon name="pencil" size={21}/></button>
@@ -232,6 +223,8 @@ function ProfileImageDialog({ user, onUser, kind, onClose }: Props & { kind: key
         </p>
       </div>}
       <div className="dialog-actions">
+        {kind === 'banner' && <button type="button" className="btn quiet" disabled={busy}
+          onClick={() => input.current?.click()}>Selecionar banner de perfil</button>}
         <button type="submit" className="btn primary" disabled={busy || !file || !dimensions}>{busy ? 'Aguarde…' : `Salvar ${noun}`}</button>
         {current && <button type="button" className="btn quiet" disabled={busy} onClick={() => void remove()}>Remover {noun}</button>}
         <button type="button" className="btn quiet" disabled={busy} onClick={close}>Cancelar</button>
@@ -423,12 +416,154 @@ function ProfileEditor({ kind, user, onUser, onClose }: Props & { kind: ProfileF
   </dialog>
 }
 
+function ProfileBackgroundDialog({ user, onUser, onClose }: Props & { onClose: () => void }) {
+  const [backgroundMode, setBackgroundMode] = useState<'default' | 'color' | 'image'>(
+    user.profileBackgroundUrl ? 'image' : user.profileBackgroundColor ? 'color' : 'default')
+  const [backgroundColor, setBackgroundColor] = useState(user.profileBackgroundColor ?? '#DCE8D7')
+  const [opacity, setOpacity] = useState(user.profileBackgroundOpacity ?? 20)
+  const [backgroundImage, setBackgroundImage] = useState<File | null>(null)
+  const [backgroundPreviewUrl, setBackgroundPreviewUrl] = useState<string | null>(null)
+  const backgroundPreviewRef = useRef<string | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [backgroundBusy, setBackgroundBusy] = useState(false)
+  const backgroundActive = useActive()
+
+  useEffect(() => { dialog.current?.showModal() }, [])
+  useEffect(() => () => {
+    if (backgroundPreviewRef.current) URL.revokeObjectURL(backgroundPreviewRef.current)
+  }, [])
+
+  const close = () => { dialog.current?.close(); onClose() }
+  const clearBackgroundImage = () => {
+    if (backgroundPreviewRef.current) URL.revokeObjectURL(backgroundPreviewRef.current)
+    backgroundPreviewRef.current = null
+    setBackgroundPreviewUrl(null)
+    setBackgroundImage(null)
+  }
+  const chooseBackgroundImage = (file?: File) => {
+    if (!file) return
+    if ((file.type && !['image/jpeg', 'image/png'].includes(file.type)) || !file.size || file.size > 15 * 1024 * 1024) {
+      notifications.error('Escolha uma imagem JPEG ou PNG de até 15 MB.')
+      return
+    }
+    clearBackgroundImage()
+    const preview = URL.createObjectURL(file)
+    backgroundPreviewRef.current = preview
+    setBackgroundPreviewUrl(preview)
+    setBackgroundImage(file)
+    setBackgroundMode('image')
+  }
+  const hasSavedBackground = Boolean(user.profileBackgroundColor || user.profileBackgroundUrl)
+  const backgroundDirty = backgroundMode === 'default'
+    ? hasSavedBackground
+    : backgroundMode === 'color'
+      ? user.profileBackgroundColor !== backgroundColor || Boolean(user.profileBackgroundUrl)
+      : Boolean(backgroundImage) || (Boolean(user.profileBackgroundUrl) && opacity !== (user.profileBackgroundOpacity ?? 20))
+  const previewColor = backgroundMode === 'color' ? backgroundColor : null
+  const previewImage = backgroundMode === 'image' ? backgroundPreviewUrl ?? user.profileBackgroundUrl : null
+
+  const saveBackground = async () => {
+    if (backgroundBusy || !backgroundDirty) return
+    setBackgroundBusy(true)
+    try {
+      let updated: User
+      if (backgroundMode === 'default') {
+        updated = await api('/accounts/background', 'DELETE')
+      } else if (backgroundMode === 'color') {
+        updated = await api('/accounts/background/color', 'PUT', { color: backgroundColor })
+      } else if (backgroundImage) {
+        const form = new FormData()
+        form.append('image', backgroundImage)
+        form.append('opacity', String(opacity))
+        updated = await api('/accounts/background', 'POST', form)
+      } else {
+        updated = await api('/accounts/background/opacity', 'PUT', { opacity })
+      }
+      onUser({ profileBackgroundColor: updated.profileBackgroundColor, profileBackgroundUrl: updated.profileBackgroundUrl,
+        profileBackgroundOpacity: updated.profileBackgroundOpacity })
+      if (backgroundActive.current) {
+        notifications.success(backgroundMode === 'default' ? 'Fundo padrão restaurado.' : 'Fundo do perfil atualizado.')
+        close()
+      }
+    } catch (error) {
+      if (backgroundActive.current) failure(error)
+    } finally {
+      if (backgroundActive.current) setBackgroundBusy(false)
+    }
+  }
+
+  return <dialog ref={dialog} className="leave-dialog background-dialog" aria-labelledby="background-dialog-title"
+    onCancel={event => { event.preventDefault(); if (!backgroundBusy) close() }}>
+    <div className="background-dialog-heading">
+      <div><span className="background-dialog-eyebrow">SEU PERFIL, SEU ESTILO</span>
+        <h2 id="background-dialog-title">Fundo do perfil</h2>
+        <p>Escolha o cenário que acompanha seu perfil público.</p></div>
+      <button type="button" className="icon-button" aria-label="Fechar" disabled={backgroundBusy} onClick={close}><Icon name="close"/></button>
+    </div>
+    <div className="background-preview" aria-label="Prévia do fundo">
+      <ProfileBackground color={previewColor} imageUrl={previewImage} opacity={opacity}/>
+      <div className="background-preview-content">
+        <span className="background-preview-label">PRÉVIA DO PERFIL</span>
+        <div className="background-preview-card">
+          <PlayerAvatar name={user.name} src={user.avatarUrl}/>
+          <div><strong>{user.name}</strong><span>Seu perfil público</span></div>
+        </div>
+        <div className="background-preview-lines" aria-hidden="true"><span/><span/></div>
+      </div>
+    </div>
+    <div className="background-dialog-body">
+      <div className="profile-background-modes" role="radiogroup" aria-label="Tipo de fundo">
+        {([
+          ['default', 'Padrão', 'O visual original'],
+          ['color', 'Cor sólida', 'Escolha sua cor'],
+          ['image', 'Imagem', 'Uma imagem sua'],
+        ] as const).map(([mode, label, description]) => <label className="profile-background-mode" key={mode}>
+          <input type="radio" name="profile-background-mode" checked={backgroundMode === mode} disabled={backgroundBusy}
+            onChange={() => setBackgroundMode(mode)}/>
+          <span><strong>{label}</strong><small>{description}</small></span>
+        </label>)}
+      </div>
+      {backgroundMode === 'color' && <label className="profile-background-color-picker" htmlFor="profile-background-color">
+        Cor de fundo
+        <span><input id="profile-background-color" type="color" value={backgroundColor} disabled={backgroundBusy}
+          onChange={event => setBackgroundColor(event.target.value.toUpperCase())}/>{backgroundColor}</span>
+      </label>}
+      {backgroundMode === 'image' && <div className="background-image-options">
+        <input ref={input} type="file" accept="image/png,image/jpeg" hidden disabled={backgroundBusy}
+          onChange={event => { chooseBackgroundImage(event.currentTarget.files?.[0]); event.currentTarget.value = '' }}/>
+        <button type="button" className="background-upload" disabled={backgroundBusy} onClick={() => input.current?.click()}>
+          <span className="background-upload-icon"><Icon name="layers" size={21}/></span>
+          <span><strong>{previewImage ? 'Escolher outra imagem' : 'Escolher uma imagem'}</strong>
+            <small>{backgroundImage ? backgroundImage.name : 'JPEG ou PNG · até 15 MB'}</small></span>
+          <Icon name="arrow" size={18}/>
+        </button>
+        {previewImage && <div className="background-opacity">
+          <div><label htmlFor="profile-background-opacity">Intensidade da imagem</label><output htmlFor="profile-background-opacity">{opacity}%</output></div>
+          <input id="profile-background-opacity" type="range" min="0" max="100" step="1" value={opacity} disabled={backgroundBusy}
+            onChange={event => setOpacity(Number(event.currentTarget.value))}/>
+          <div className="background-opacity-hints"><span>Mais suave</span><span>Mais intensa</span></div>
+        </div>}
+      </div>}
+    </div>
+    <div className="dialog-actions background-dialog-actions">
+      <button type="button" className="btn quiet" disabled={backgroundBusy} onClick={close}>Cancelar</button>
+      <button type="button" className="btn dark" disabled={backgroundBusy || !backgroundDirty ||
+        (backgroundMode === 'image' && !previewImage)} onClick={() => void saveBackground()}>
+        {backgroundBusy ? 'Salvando…' : backgroundMode === 'default' ? 'Restaurar padrão' : 'Salvar fundo'}
+      </button>
+    </div>
+  </dialog>
+}
+
 export function ProfileSettings({ user, onUser }: Props) {
   const [editing, setEditing] = useState<ProfileField | null>(null)
-  return <>
-    <PageTitle tag="Área do jogador" title="Editar perfil">Atualize seus dados e sua senha.</PageTitle>
+  const [editingBackground, setEditingBackground] = useState(false)
+  return <div className="profile-editor-backdrop">
+    <ProfileBackground color={user.profileBackgroundColor} imageUrl={user.profileBackgroundUrl} opacity={user.profileBackgroundOpacity}/>
+    <header className="profile-editor-heading"><h1>Editando perfil</h1></header>
     <section className="settings" aria-label="Dados da conta">
-      <ProfileImages user={user} onUser={onUser}/>
+      <ProfileImages user={user} onUser={onUser} onEditBackground={() => setEditingBackground(true)}/>
       <section className="panel player-data" aria-labelledby="player-data-title">
         <h2 id="player-data-title">Dados do jogador</h2>
         <dl>{([
@@ -442,7 +577,8 @@ export function ProfileSettings({ user, onUser }: Props) {
         </div>)}</dl>
       </section>
       {editing && <ProfileEditor kind={editing} user={user} onUser={onUser} onClose={() => setEditing(null)}/>}
+      {editingBackground && <ProfileBackgroundDialog user={user} onUser={onUser} onClose={() => setEditingBackground(false)}/>}
     </section>
     <Link href="/profile" className="btn quiet">Voltar ao perfil</Link>
-  </>
+  </div>
 }

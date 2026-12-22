@@ -62,11 +62,13 @@ function GameRanks({ id, game }: { id: string; game: Game }) {
 /** The ranking opens on the first category the lobby offers; categories without a mode yet stay one click away. */
 const opening = (game: Game) => game.categories.find(c => game.modes.some(m => m.category === c)) ?? game.categories[0]
 
-export function Ranking({ admin, game: initial }: { admin: boolean; game?: string }) {
+export function Ranking({ admin, game: initial, category: initialCategory, userId }: {
+  admin: boolean; game?: string; category?: string; userId: string
+}) {
   const games = useGames()
   const ranked = games.list?.filter(game => game.categories.length) ?? []
   const [picked, setPicked] = useState(initial)
-  const [choice, setChoice] = useState<{ category?: string; page: number }>({ page: 1 })
+  const [choice, setChoice] = useState<{ category?: string; page: number }>({ category: initialCategory, page: 1 })
   const game = ranked.find(g => g.id === picked) ?? ranked[0]
   const category = game && (choice.category && game.categories.includes(choice.category) ? choice.category : opening(game))
   return <><PageTitle tag="Competição" title="Ranking">Complete as cinco partidas classificatórias de cada categoria para entrar na tabela.</PageTitle>
@@ -76,7 +78,7 @@ export function Ranking({ admin, game: initial }: { admin: boolean; game?: strin
           {ranked.length > 1 && <div className="buttons rank-games" role="group" aria-label="Jogo">
             {ranked.map(g => <button key={g.id} type="button" aria-pressed={g === game} className={`btn small ${g === game ? 'dark' : 'quiet'}`}
               onClick={() => { setPicked(g.id); setChoice({ page: 1 }) }}>{g.name}</button>)}</div>}
-          <RankingPage key={`${game.id}:${category}:${choice.page}`} game={game} category={category!} page={choice.page}
+          <RankingPage key={`${game.id}:${category}:${choice.page}`} game={game} category={category!} page={choice.page} userId={userId}
             setPage={page => setChoice({ category, page })} select={value => setChoice({ category: value, page: 1 })}/>
         </>}
     </section>
@@ -84,8 +86,8 @@ export function Ranking({ admin, game: initial }: { admin: boolean; game?: strin
   </>
 }
 
-function RankingPage({ game, category, page, setPage, select }: {
-  game: Game; category: string; page: number; setPage: (value: number) => void; select: (value: string) => void
+function RankingPage({ game, category, page, userId, setPage, select }: {
+  game: Game; category: string; page: number; userId: string; setPage: (value: number) => void; select: (value: string) => void
 }) {
   const path = `/games/${encodeURIComponent(game.id)}/ranking?category=${encodeURIComponent(category)}&page=${page}`
   const { data, error, reload } = useResource<Standings>(path, 60000)
@@ -99,6 +101,7 @@ function RankingPage({ game, category, page, setPage, select }: {
       {data.categories.map(value => <button key={value} type="button" aria-pressed={value === category}
         className={`btn small ${category === value ? 'dark' : 'quiet'}`} onClick={() => select(value)}>{value}</button>)}
     </div>
+    <RankingProgress userId={userId} game={game} category={category}/>
     {data.items.length === 0 ? <p>Ainda não há jogadores classificados em {category}.</p> :
       <table><thead><tr><th scope="col">Pos.</th><th scope="col">Jogador</th><th scope="col">Classificação</th></tr></thead>
         <tbody>{data.items.map(row => <tr key={row.id}>
@@ -113,6 +116,18 @@ function RankingPage({ game, category, page, setPage, select }: {
       <button className="btn quiet small" disabled={!data.hasNext} onClick={() => setPage(page + 1)}>Próxima</button>
     </nav>}
   </>
+}
+
+function RankingProgress({ userId, game, category }: { userId: string; game: Game; category: string }) {
+  const { data, error, reload } = useResource<PlayerRanks>(`/players/${encodeURIComponent(userId)}/ratings/${encodeURIComponent(game.id)}`, 60000)
+  if (error) return <Retry error={error} reload={reload}/>
+  const rank = data?.ranks.find(item => item.category === category)
+  if (!data?.season || !rank || rank.league || rank.games >= 5) return null
+  const href = `/lobby?game=${encodeURIComponent(game.id)}&category=${encodeURIComponent(category)}`
+  return <div className="rank-progress">
+    <p>Você completou <strong>{rank.games} de 5 partidas classificatórias</strong> em {category}.</p>
+    <Link className="btn primary small" href={href}>Jogar classificatórias <Icon name="arrow" size={16}/></Link>
+  </div>
 }
 
 export function SeasonSettings() {
