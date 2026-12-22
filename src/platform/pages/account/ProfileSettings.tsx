@@ -3,6 +3,7 @@ import { api, errorText, RequestError, type User } from '../../api'
 import { notifications } from '../../notifications'
 import { Icon, Link, Notice, PageTitle, PasswordInput } from '../../ui'
 import { PlayerAvatar } from '../../PlayerAvatar'
+import { ProfileCard } from './ProfileCard'
 
 const RESEND_SECONDS = 60
 const clean = (value: string) => value.trim().replace(/\s+/g, ' ')
@@ -26,23 +27,17 @@ const imageFields = {
   avatar: { key: 'avatarUrl', title: 'Foto de perfil', noun: 'foto', maxMb: 10,
     help: 'A foto aparece junto ao seu nome no site.', saved: 'Foto de perfil atualizada.', removed: 'Foto de perfil removida.' },
   banner: { key: 'bannerUrl', title: 'Banner de perfil', noun: 'banner', maxMb: 15,
-    help: 'O banner será exibido na proporção 3:1.', saved: 'Banner de perfil atualizado.', removed: 'Banner de perfil removido.' },
+    help: 'O banner será exibido na proporção 4:1.', saved: 'Banner de perfil atualizado.', removed: 'Banner de perfil removido.' },
 } as const
 const cropZoom = { min: 1000, max: 3000, step: 25 }
 
 function ProfileImages({ user, onUser }: Props) {
   const [editing, setEditing] = useState<keyof typeof imageFields | null>(null)
-  return <div className="profile-images">
-    {user.bannerUrl && <img className="profile-images-banner" src={user.bannerUrl} alt="Banner de perfil"/>}
-    <button type="button" className="profile-image-edit banner-edit" aria-label="Alterar banner de perfil"
-      title="Alterar banner de perfil" onClick={() => setEditing('banner')}><Icon name="pencil" size={21}/></button>
-    <div className="profile-images-avatar">
-      <PlayerAvatar name={user.name} src={user.avatarUrl}/>
-      <button type="button" className="profile-image-edit" aria-label="Alterar foto de perfil"
-        title="Alterar foto de perfil" onClick={() => setEditing('avatar')}><Icon name="pencil" size={21}/></button>
-    </div>
+  return <>
+    <ProfileCard name={user.name} avatarUrl={user.avatarUrl} bannerUrl={user.bannerUrl} own
+      onEditAvatar={() => setEditing('avatar')} onEditBanner={() => setEditing('banner')}/>
     {editing && <ProfileImageDialog key={editing} kind={editing} user={user} onUser={onUser} onClose={() => setEditing(null)}/>}
-  </div>
+  </>
 }
 
 function ProfileImageDialog({ user, onUser, kind, onClose }: Props & { kind: keyof typeof imageFields; onClose: () => void }) {
@@ -151,7 +146,7 @@ function ProfileImageDialog({ user, onUser, kind, onClose }: Props & { kind: key
   const src = preview ?? current
   const titleId = `${inputId}-title`
   const cropHelpId = `${inputId}-crop-help`
-  const ratio = kind === 'banner' ? 3 : 1
+  const ratio = kind === 'banner' ? 4 : 1
   const zoom = crop.zoom / 1000
   const widthRatio = dimensions ? Math.max(1, dimensions.width / (dimensions.height * ratio)) * zoom : 1
   const heightRatio = dimensions ? Math.max(1, dimensions.height * ratio / dimensions.width) * zoom : 1
@@ -204,12 +199,8 @@ function ProfileImageDialog({ user, onUser, kind, onClose }: Props & { kind: key
     <form onSubmit={submit}>
       <h2 id={titleId}>{title}</h2>
       <p className="field-help">PNG ou JPEG de até {maxMb} MB. {help}</p>
-      {kind === 'banner' ? <div className="profile-images profile-banner-preview">
-        {preview ? cropImage : src && <img className="profile-images-banner" src={src} alt="Prévia do banner de perfil"/>}
-        <div className="profile-images-avatar profile-preview-avatar"><PlayerAvatar name={user.name} src={user.avatarUrl}/></div>
-        <button type="button" className="profile-image-edit banner-edit" disabled={busy}
-          aria-label="Selecionar banner de perfil" title="Selecionar banner de perfil" onClick={() => input.current?.click()}><Icon name="pencil" size={21}/></button>
-      </div> : <div className="profile-avatar-preview">
+      {kind === 'banner' ? <ProfileCard name={user.name} avatarUrl={user.avatarUrl} bannerUrl={src} own
+        className="profile-banner-preview" bannerContent={preview ? cropImage : undefined}/> : <div className="profile-avatar-preview">
         {preview ? cropImage : <PlayerAvatar name={user.name} src={src}/>}
         <button type="button" className="profile-image-edit" disabled={busy}
           aria-label="Selecionar foto de perfil" title="Selecionar foto de perfil" onClick={() => input.current?.click()}><Icon name="pencil" size={21}/></button>
@@ -232,6 +223,8 @@ function ProfileImageDialog({ user, onUser, kind, onClose }: Props & { kind: key
         </p>
       </div>}
       <div className="dialog-actions">
+        {kind === 'banner' && <button type="button" className="btn quiet" disabled={busy}
+          onClick={() => input.current?.click()}>Selecionar banner de perfil</button>}
         <button type="submit" className="btn primary" disabled={busy || !file || !dimensions}>{busy ? 'Aguarde…' : `Salvar ${noun}`}</button>
         {current && <button type="button" className="btn quiet" disabled={busy} onClick={() => void remove()}>Remover {noun}</button>}
         <button type="button" className="btn quiet" disabled={busy} onClick={close}>Cancelar</button>

@@ -5,7 +5,7 @@ import App from '../src/App'
 import type { CheckersState } from '../src/games/checkers/rules'
 import type { State as DixitState } from '../src/games/dixit/timeline'
 import type {
-  GameInfo, GameMode, HistoryEntry, HistoryOpponent, Lobby, Match, PublicRoom, Rank, Room, RoomDetails, RoomMember, SeatView, Standings, User,
+  GameInfo, GameMode, HistoryEntry, HistoryOpponent, Lobby, Match, PlayerRanks, PublicRoom, Rank, Room, RoomDetails, RoomMember, SeatView, Standings, User,
 } from '../src/platform/api'
 import type { GameClient, TableProps } from '../src/platform/games'
 import { PlayerAvatar } from '../src/platform/PlayerAvatar'
@@ -354,6 +354,9 @@ describe('lobby', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /3 \+ 0/ }))
     expect(categoryText()).toBe('Categoria: Blitz. Cada categoria tem sua própria classificação.')
     fireEvent.click(screen.getByRole('button', { name: 'Criar sala' }))
+    const options = await screen.findByRole('dialog', { name: 'Sala personalizada' })
+    expect(options.querySelector('.room-dialog-mode')!.textContent).toContain('Damas · 3 + 0')
+    fireEvent.click(within(options).getByRole('button', { name: 'Criar sala' }))
 
     const panel = await screen.findByRole('region', { name: 'Sua sala' })
     expect(location.pathname).toBe('/room/XYZ')
@@ -365,7 +368,7 @@ describe('lobby', () => {
     expect(link.value).toBe(`${location.origin}/invite/XYZ`)
     expect(link.readOnly).toBe(true)
     expect(within(panel).getByText('1 de 2')).toBeTruthy()
-    expect(within(panel).getAllByText('Lugar livre')).toHaveLength(1)
+    expect(within(panel).getByText('1 lugar livre')).toBeTruthy()
     expect(within(panel).getByText('Anfitrião').closest('li')!.textContent).toContain('Lia')
     expect(within(panel).getByRole<HTMLButtonElement>('button', { name: 'Iniciar partida' }).disabled).toBe(true)
     expect(screen.queryByRole('radio')).toBeNull()
@@ -425,17 +428,20 @@ describe('lobby', () => {
     expect(screen.getByRole('radio', { name: /Padrão/ })).toBeTruthy()
     expect(categoryText()).toBeNull()
     expect(within(screen.getByRole('region', { name: 'Partida rápida' })).getByText('4 jogadores')).toBeTruthy()
-    const seats = screen.getByLabelText<HTMLSelectElement>('Lugares')
+    expect(screen.queryByLabelText('Lugares')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Criar sala' }))
+    const options = within(await screen.findByRole('dialog', { name: 'Sala personalizada' }))
+    const seats = options.getByLabelText<HTMLSelectElement>('Lugares')
     expect([...seats.options].map(o => o.textContent)).toEqual(['3 jogadores', '4 jogadores', '5 jogadores'])
     expect(seats.value).toBe('5')
 
     fireEvent.change(seats, { target: { value: '4' } })
-    fireEvent.click(screen.getByRole('checkbox', { name: /Sala pública/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Criar sala' }))
+    fireEvent.click(options.getByRole('checkbox', { name: /Sala pública/ }))
+    fireEvent.click(options.getByRole('button', { name: 'Criar sala' }))
     const panel = await screen.findByRole('region', { name: 'Sua sala' })
     expect(within(panel).getByText('Sala pública · Leilão · Padrão')).toBeTruthy()
     expect(within(panel).getByText('1 de 4')).toBeTruthy()
-    expect(within(panel).getAllByText('Lugar livre')).toHaveLength(3)
+    expect(within(panel).getByText('3 lugares livres')).toBeTruthy()
     expect(within(panel).getByText('Compartilhe o link. A partida pode começar com 3 jogadores.')).toBeTruthy()
     expect(screen.queryByRole('group', { name: 'Escolha um jogo' })).toBeNull()
     expect(screen.queryByLabelText('Lugares')).toBeNull()
@@ -516,6 +522,10 @@ describe('lobby', () => {
     expect(screen.queryByRole('heading', { name: 'Antes da primeira partida' })).toBeNull()
     const links = screen.getAllByRole('link', { name: 'Entrar no lobby' })
     expect(links.map(l => l.getAttribute('href'))).toEqual(['/lobby?game=damas', '/lobby?game=leilao'])
+    const rules = screen.getAllByText('Como jogar')[0].closest('details')!
+    fireEvent.click(screen.getAllByText('Como jogar')[0])
+    expect(rules.open).toBe(true)
+    expect(location.pathname).toBe('/catalog')
 
     fireEvent.click(links[1])
     expect(await screen.findByRole('heading', { name: 'Formato da partida' })).toBeTruthy()
@@ -765,7 +775,7 @@ describe('convites', () => {
     expect(location.pathname).toBe('/room/CRI')
     expect(within(panel).getByText('Sala pública · Leilão · Padrão')).toBeTruthy()
     expect(within(panel).getByText('3 de 5')).toBeTruthy()
-    expect(within(panel).getAllByText('Lugar livre')).toHaveLength(2)
+    expect(within(panel).getByText('2 lugares livres')).toBeTruthy()
     expect(screen.queryByRole('group', { name: 'Escolha um jogo' })).toBeNull()
     expect(lobbyApi.sent).toEqual(['POST /api/lobby/rooms/CRI/join'])
   })
@@ -1113,14 +1123,18 @@ describe('Dixit', () => {
     history.replaceState(null, '', '/lobby?game=dixit')
     const { sent } = stubLobby(lobby, { 'POST /api/lobby/rooms': () => lobby })
     render(<App/>)
-    const target = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Meta de pontos' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Criar sala' }))
+    let options = within(await screen.findByRole('dialog', { name: 'Sala personalizada' }))
+    const target = options.getByRole<HTMLSelectElement>('combobox', { name: 'Meta de pontos' })
     expect(target.value).toBe('30')
+    fireEvent.change(target, { target: { value: '45' } })
+    fireEvent.change(options.getByLabelText('Lugares'), { target: { value: '5' } })
+    fireEvent.click(options.getByRole('button', { name: 'Cancelar' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.queryByRole('radio')).toBeNull()
     expect(screen.getAllByRole('switch')).toHaveLength(2)
     const rank = screen.getByRole('switch', { name: 'Ranqueada', checked: false })
     const clock = screen.getByRole('switch', { name: 'Relógio', checked: false })
-    fireEvent.change(target, { target: { value: '45' } })
-    fireEvent.change(screen.getByLabelText('Lugares'), { target: { value: '5' } })
     fireEvent.click(rank)
     expect(screen.getByText('Ranqueada sem relógio · 30 pts')).toBeTruthy()
     fireEvent.click(clock)
@@ -1129,8 +1143,11 @@ describe('Dixit', () => {
     fireEvent.click(rank)
     expect(screen.getByText('Casual com relógio · 30 pts')).toBeTruthy()
     expect(clock.getAttribute('aria-checked')).toBe('true')
-    expect(target.value).toBe('45')
     fireEvent.click(screen.getByRole('button', { name: 'Criar sala' }))
+    options = within(await screen.findByRole('dialog', { name: 'Sala personalizada' }))
+    expect(options.getByRole<HTMLSelectElement>('combobox', { name: 'Meta de pontos' }).value).toBe('45')
+    expect(options.getByLabelText<HTMLSelectElement>('Lugares').value).toBe('5')
+    fireEvent.click(options.getByRole('button', { name: 'Criar sala' }))
     await waitFor(() => expect(sent).toEqual(['POST /api/lobby/rooms {"game":"dixit","mode":"casual-tempo-45","seats":5,"public":false}']))
   })
 
@@ -1144,7 +1161,11 @@ describe('Dixit', () => {
     fireEvent.click(gameButton('Damas'))
     expect(checked()).toBe('5+0')
     fireEvent.click(gameButton('Dixit'))
-    fireEvent.change(screen.getByLabelText('Meta de pontos'), { target: { value: '45' } })
+    fireEvent.click(gameButton('Criar sala'))
+    const options = await screen.findByRole('dialog', { name: 'Sala personalizada' })
+    fireEvent.change(within(options).getByLabelText('Meta de pontos'), { target: { value: '45' } })
+    fireEvent.click(within(options).getByRole('button', { name: 'Cancelar' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     fireEvent.click(gameButton('Buscar partida'))
     await screen.findByText('Procurando jogadores…')
     expect(sent).toEqual(['POST /api/lobby/queue {"game":"dixit","mode":"ranqueada-tempo"}'])
@@ -1394,6 +1415,8 @@ describe('ranking', () => {
   const standings = (items: Standings['items'] = [], extra: Partial<Standings> = {}): Standings =>
     ({ season, game: 'damas', categories: damas.categories, hasNext: false, items, ...extra })
   const row = (position: number, id: string, name: string, extra: Partial<Rank> = {}) => ({ position, id, name, avatarUrl: null, rank: { ...rank, ...extra } })
+  const playerRatings = (game = 'damas', category = 'Blitz', games = 2): PlayerRanks =>
+    ({ season, game, ranks: [{ ...rank, category, games, league: null, division: null, pdl: null }] })
   const pressed = (group: string) => within(screen.getByRole('group', { name: group })).getAllByRole('button')
     .map(b => [b.textContent, b.getAttribute('aria-pressed')])
 
@@ -1402,6 +1425,7 @@ describe('ranking', () => {
     const fetcher = stubLobby(lobby, {}, async url => {
       if (url === '/api/games/damas/ranking?category=Blitz&page=1') return json(standings([row(1, 'rui', 'Rui')]))
       if (url === '/api/games/damas/ranking?category=R%C3%A1pidas&page=1') return json(standings())
+      if (url === '/api/players/user/ratings/damas') return json(playerRatings())
       throw Error('sem resposta')
     }).fetcher
     render(<App/>)
@@ -1410,6 +1434,9 @@ describe('ranking', () => {
     expect(screen.getByText('1º')).toBeTruthy()
     expect(screen.getByText('Prata 3')).toBeTruthy()
     expect(screen.getByText('45 PDL')).toBeTruthy()
+    expect(await screen.findByText('2 de 5 partidas classificatórias')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Jogar classificatórias' }).getAttribute('href'))
+      .toBe('/lobby?game=damas&category=Blitz')
     expect(pressed('Categoria')).toEqual([['Bullet', 'false'], ['Blitz', 'true'], ['Rápidas', 'false'], ['Clássicas', 'false']])
     expect(screen.queryByRole('group', { name: 'Jogo' })).toBeNull()
     expect(screen.queryByText(/^Até /)).toBeNull()
@@ -1435,6 +1462,7 @@ describe('ranking', () => {
         return json(standings([row(21, 'isa', 'Isa', { seriesWins: 1, seriesLosses: 1, pdl: null })]))
       }
       if (url === '/api/games/damas/ranking?category=R%C3%A1pidas&page=1') return json(standings())
+      if (url === '/api/players/user/ratings/damas') return json(playerRatings())
       throw Error('sem resposta')
     })
     render(<App/>)
@@ -1501,6 +1529,8 @@ describe('ranking', () => {
     catalog = () => json([damas, { ...leilao, categories: ['Geral'] }])
     history.replaceState(null, '', '/ranking?game=leilao')
     stubLobby(lobby, {}, async url => {
+      if (url === '/api/players/user/ratings/leilao') return json(playerRatings('leilao', 'Geral', 8))
+      if (url === '/api/players/user/ratings/damas') return json(playerRatings())
       if (url === '/api/games/leilao/ranking?category=Geral&page=1') {
         return json(standings([row(1, 'dani', 'Dani', { category: 'Geral', league: 'Ouro', division: 1, pdl: 12 })], { game: 'leilao', categories: ['Geral'] }))
       }
@@ -1528,6 +1558,14 @@ describe('ranking', () => {
     render(<App/>)
     expect(await screen.findByText('Nenhum jogo tem ranking no momento.')).toBeTruthy()
     expect(fetcher.mock.calls.some(([url]) => String(url).includes('/ranking?'))).toBe(false)
+  })
+
+  it('abre o lobby na categoria indicada pelo progresso classificatório', async () => {
+    history.replaceState(null, '', '/lobby?game=damas&category=Cl%C3%A1ssicas')
+    stubLobby(lobby)
+    render(<App/>)
+    await screen.findByRole('button', { name: 'Criar sala' })
+    expect(document.querySelector('.rhythm.selected')?.textContent).toContain('Sem limite')
   })
 })
 
@@ -1560,7 +1598,7 @@ describe('perfis e histórico', () => {
           opponents: [opponent('cris', 'Cris', { seat: 0, place: 1, outcome: 'draw' })] }),
         entry('leilao-1', { game: 'leilao', gameName: 'Leilão', mode: 'padrao', modeName: 'Padrão', category: null, seat: 1, place: 3, outcome: 'loss',
           opponents: [lia({ place: 2, outcome: 'loss' }), opponent('cris', 'Cris', { seat: 2, place: 4, outcome: 'loss' }),
-            opponent('dani', 'Dani', { seat: 3, place: 1, outcome: 'win' })] }),
+            opponent('dani', 'Dani', { seat: 3, place: 1, outcome: 'win' }), opponent('eli', 'Eli', { seat: 4, place: 2, outcome: 'loss' })] }),
       ] })
       if (url === '/api/players/rui/history?page=2') return json({ hasNext: false, items: [
         entry('antiga', { seat: 1, place: 1, outcome: 'win', opponents: [opponent('dani', 'Dani', { seat: 0, place: 2, outcome: 'loss' })] }),
@@ -1588,14 +1626,16 @@ describe('perfis e histórico', () => {
     expect(screen.queryByText(/PDL/)).toBeNull()
 
     const matches = screen.getByRole('heading', { name: 'Histórico de partidas' }).closest('section')!
-    await within(matches).findByRole('link', { name: 'Ver partida de Leilão contra Lia, Cris e Dani' })
+    await within(matches).findByRole('link', { name: 'Ver partida de Leilão contra Lia, Cris, Dani e Eli' })
     expect(rows(matches)).toEqual([
       ['Contra você', 'Damas · 5 + 0', 'Vitória', 'victory'],
       ['Contra Cris', 'Damas · 3 + 0', 'Empate', 'draw'],
-      ['Contra você, Cris e Dani', 'Leilão · Padrão', '3º lugar', 'defeat'],
+      ['Contra você e mais 3', 'Leilão · Padrão', '3º lugar', 'defeat'],
     ])
+    fireEvent.click(within(matches).getByText('Ver todos os adversários'))
     expect(within(matches).getAllByRole('link', { name: 'você' }).map(a => a.getAttribute('href'))).toEqual(['/profile', '/profile'])
-    expect(within(matches).getByRole('link', { name: 'Ver partida de Leilão contra Lia, Cris e Dani' }).getAttribute('href')).toBe('/match/leilao-1')
+    expect(within(matches).getByRole('link', { name: 'Eli' }).getAttribute('href')).toBe('/player/eli')
+    expect(within(matches).getByRole('link', { name: 'Ver partida de Leilão contra Lia, Cris, Dani e Eli' }).getAttribute('href')).toBe('/match/leilao-1')
     expect([...within(matches).getByLabelText<HTMLSelectElement>('Jogo').options].map(o => [o.value, o.text]))
       .toEqual([['', 'Todos os jogos'], ['damas', 'Damas'], ['leilao', 'Leilão']])
 
@@ -1633,7 +1673,7 @@ describe('perfis e histórico', () => {
     expect(within(board).getAllByRole<HTMLButtonElement>('button').every(cell => cell.disabled)).toBe(true)
 
     fireEvent.click(screen.getByRole('link', { name: 'Lia' }))
-    expect(await screen.findByRole('heading', { name: 'Meu perfil' })).toBeTruthy()
+    expect(await screen.findByRole('region', { name: 'Identidade do jogador' })).toBeTruthy()
     const mine = screen.getByRole('heading', { name: 'Histórico de partidas' }).closest('section')!
     expect(await screen.findByText('MD5 · 2 de 5')).toBeTruthy()
     await within(mine).findByRole('link', { name: 'Ver partida de Damas contra Rui' })
@@ -1950,17 +1990,16 @@ describe('dados da conta', () => {
     history.replaceState(null, '', '/profile')
     stubSession(true, () => new Response(null, { status: 204 }))
     render(<App/>)
-    expect(await screen.findByRole('heading', { name: 'Meu perfil' })).toBeTruthy()
+    const profileCard = await screen.findByRole('region', { name: 'Identidade do jogador' })
     expect(screen.queryByText(user.email)).toBeNull()
-    expect(screen.getByRole('heading', { name: user.name }).closest('.panel')).toBeTruthy()
-    const cover = document.querySelector<HTMLElement>('.profile-cover')!
-    expect(cover.closest('.panel')).toBeNull()
-    expect(cover.querySelector('.profile-images-avatar .avatar')?.textContent).toBe('L')
+    expect(within(profileCard).getByRole('heading', { name: user.name }).closest('.profile-cover-info')).toBeTruthy()
+    expect(profileCard.querySelector('.profile-cover')).toBeTruthy()
+    expect(profileCard.querySelector('.profile-images-avatar .avatar')?.textContent).toBe('L')
     expect(screen.queryByLabelText('Nome de jogador')).toBeNull()
     expect(screen.queryByLabelText('Email')).toBeNull()
     expect(screen.queryByRole('link', { name: 'Ir para o lobby' })).toBeNull()
     const edit = screen.getByRole('link', { name: 'Editar perfil' })
-    expect(edit.textContent).toBe('')
+    expect(edit.textContent).toBe('Editar perfil')
     fireEvent.click(edit)
     expect(await screen.findByRole('heading', { name: 'Editar perfil' })).toBeTruthy()
     expect(location.pathname).toBe('/profile/edit')
@@ -1979,7 +2018,7 @@ describe('dados da conta', () => {
     expect(screen.getByLabelText('Nova senha')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
     fireEvent.click(screen.getByRole('link', { name: 'Voltar ao perfil' }))
-    expect(await screen.findByRole('heading', { name: 'Meu perfil' })).toBeTruthy()
+    expect(await screen.findByRole('region', { name: 'Identidade do jogador' })).toBeTruthy()
   })
 
   it('troca o nome, normaliza os espaços e mostra o conflito de nome repetido', async () => {
@@ -2258,12 +2297,17 @@ describe('dados da conta', () => {
     const bannerDialog = screen.getByRole('dialog', { name: 'Banner de perfil' })
     const bannerInput = bannerDialog.querySelector<HTMLInputElement>('input[type=file]')!
     const openBannerFile = vi.spyOn(bannerInput, 'click')
+    const previewCard = within(bannerDialog).getByRole('region', { name: 'Identidade do jogador' })
+    expect(within(previewCard).queryByRole('button')).toBeNull()
+    expect(within(previewCard).queryByRole('link', { name: 'Editar perfil' })).toBeNull()
     fireEvent.click(within(bannerDialog).getByRole('button', { name: 'Selecionar banner de perfil' }))
     expect(openBannerFile).toHaveBeenCalledOnce()
     expect(bannerInput.hidden).toBe(true)
     expect(bannerDialog.querySelector('.profile-banner-preview .profile-images-avatar img')?.getAttribute('src')).toBe(avatarUrl)
     fireEvent.change(bannerInput, { target: { files: [file] } })
     loadCropPreview(bannerDialog)
+    expect(within(bannerDialog).getByText('Seu perfil público')).toBeTruthy()
+    expect(bannerDialog.querySelector('.profile-cover')?.classList.contains('profile-crop')).toBe(false)
     const cropArea = within(bannerDialog).getByRole('group', { name: 'Ajustar posicionamento da imagem' })
     const zoom = within(bannerDialog).getByRole<HTMLInputElement>('slider', { name: 'Zoom' })
     fireEvent.keyDown(cropArea, { key: 'ArrowDown' })
@@ -2282,7 +2326,7 @@ describe('dados da conta', () => {
 
     fireEvent.click(screen.getByRole('link', { name: 'Voltar ao perfil' }))
     expect((await screen.findByRole('img', { name: 'Banner de perfil' })).getAttribute('src')).toBe(bannerUrl)
-    expect(document.querySelector('.profile-cover .profile-images-avatar img')?.getAttribute('src')).toBe(avatarUrl)
+    expect(document.querySelector('.profile-card .profile-images-avatar img')?.getAttribute('src')).toBe(avatarUrl)
     expect(screen.queryByText(user.email)).toBeNull()
     expect(document.querySelector('.user-chip .avatar img')?.getAttribute('src')).toBe(avatarUrl)
     fireEvent.click(screen.getByRole('link', { name: 'Editar perfil' }))

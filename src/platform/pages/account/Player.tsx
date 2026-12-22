@@ -7,21 +7,23 @@ import { Icon, Link, Loading, Notice, PageTitle } from '../../ui'
 import { PlayerAvatar } from '../../PlayerAvatar'
 import { PlayerLink } from '../../PlayerLink'
 import { ProfileRanks } from '../../Ratings'
-
-function Cover({ name, avatarUrl, bannerUrl }: { name: string; avatarUrl: string | null; bannerUrl: string | null }) {
-  return <div className="profile-images profile-cover">
-    {bannerUrl && <img className="profile-images-banner" src={bannerUrl} alt="Banner de perfil"/>}
-    <div className="profile-images-avatar"><PlayerAvatar name={name} src={avatarUrl}/></div>
-  </div>
-}
+import { ProfileCard } from './ProfileCard'
 
 const when = (item: HistoryEntry) => item.finishedAt ? new Date(item.finishedAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''
 const matchDetails = (item: HistoryEntry) => [item.gameName, item.modeName, when(item)].filter(Boolean).join(' · ')
 
 function Opponents({ item, viewerId }: { item: HistoryEntry; viewerId: string }) {
   if (!item.opponents.length) return <>Partida sem adversários</>
+  if (item.opponents.length > 3) return <>Contra {item.opponents[0].id === viewerId ? 'você' : item.opponents[0].name} e mais {item.opponents.length - 1}</>
   return <>Contra {item.opponents.map((o, i) => <Fragment key={o.id}>{i > 0 && (i === item.opponents.length - 1 ? ' e ' : ', ')}
     {o.id === viewerId ? <Link href="/profile">você</Link> : <PlayerLink id={o.id}>{o.name}</PlayerLink>}</Fragment>)}</>
+}
+
+function AllOpponents({ item, viewerId }: { item: HistoryEntry; viewerId: string }) {
+  return <details className="history-opponents"><summary>Ver todos os adversários</summary>
+    <div>{item.opponents.map((o, i) => <Fragment key={o.id}>{i > 0 && ', '}
+      {o.id === viewerId ? <Link href="/profile">você</Link> : <PlayerLink id={o.id}>{o.name}</PlayerLink>}</Fragment>)}</div>
+  </details>
 }
 
 function HistoryRows({ entries, own, viewerId, filtered }: {
@@ -37,6 +39,7 @@ function HistoryRows({ entries, own, viewerId, filtered }: {
       return <div className="history-item" key={item.id}>
         <PlayerAvatar name={first?.name ?? item.gameName} src={first?.avatarUrl ?? null} className="history-avatar"/><span className="history-player">
           <strong><Opponents item={item} viewerId={viewerId}/></strong>
+          {item.opponents.length > 3 && <AllOpponents item={item} viewerId={viewerId}/>}
           <small>{matchDetails(item)}</small></span>
         <span className={`pill history-result history-result--${outcomeTone(item.outcome)}`}>{outcomeLabel(item, item.opponents.length + 1)}</span>
         <Link className="text-link history-match-link" href={`/match/${encodeURIComponent(item.id)}`}
@@ -98,20 +101,14 @@ function History({ playerId, viewerId, title = 'Histórico de partidas' }: { pla
 function ProfileView({ player, viewer }: { player: PlayerProfile; viewer: User }) {
   const own = player.id === viewer.id
   return <>
-    <Cover name={player.name} avatarUrl={player.avatarUrl} bannerUrl={player.bannerUrl}/>
-    <div className="panel profile-identity">
-      <div className="identity"><div><span className="data-label">JOGADOR</span><h2>{player.name}</h2></div>
-        {own && <Link href="/profile/edit" className="icon-button identity-edit" aria-label="Editar perfil" title="Editar perfil"><Icon name="pencil"/></Link>}</div>
-    </div>
+    <ProfileCard name={player.name} avatarUrl={player.avatarUrl} bannerUrl={player.bannerUrl} own={own} showEditLink={own} headingLevel={1}/>
     <ProfileRanks id={player.id}/>
     <History playerId={player.id} viewerId={viewer.id}/>
   </>
 }
 
 export function Player({ user }: { user: User }) {
-  return <><PageTitle tag="Área do jogador" title="Meu perfil">Sua identidade e suas partidas no Monteverso.</PageTitle>
-    <ProfileView player={user} viewer={user}/>
-  </>
+  return <ProfileView player={user} viewer={user}/>
 }
 
 export function MyHistory({ user }: { user: User }) {
@@ -124,7 +121,7 @@ export function MyHistory({ user }: { user: User }) {
 export function OtherPlayer({ id, viewer }: { id: string; viewer: User }) {
   const profile = useResource<PlayerProfile>(`/players/${encodeURIComponent(id)}`, 0)
   const player = profile.data
-  return <><PageTitle tag="Jogador" title={player?.name ?? 'Perfil do jogador'}>Identidade e partidas no Monteverso.</PageTitle>
+  return <>{!player && !profile.error && <PageTitle tag="Jogador" title="Perfil do jogador">Identidade e partidas no Monteverso.</PageTitle>}
     {profile.error && <Notice bad>{profile.error} <button className="inline" onClick={profile.reload}>Tentar novamente</button></Notice>}
     {!player && !profile.error && <Loading/>}
     {player && <ProfileView player={player} viewer={viewer}/>}
