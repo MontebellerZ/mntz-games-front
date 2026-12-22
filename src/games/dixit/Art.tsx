@@ -1,13 +1,17 @@
 import back from './cards/verso.jpg'
 import left from './cards/12.jpg'
 import right from './cards/31.jpg'
+import dove from './cards/41.jpg'
+import carousel from './cards/74.jpg'
+import { Night } from './Scene'
+import './Art.scss'
 
-export default function Art() {
-  return <div style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
-    {[left, back, right].map((src, i) => <img key={src} src={src} alt="" loading="lazy" style={{
-      width: '25%', maxHeight: 148, objectFit: 'contain', borderRadius: '7%',
-      transform: `translate(${(1 - i) * 21}%, ${i === 1 ? -6 : 5}%) rotate(${(i - 1) * 14}deg)`,
-      boxShadow: '0 5px 12px #183a3240', zIndex: i === 1 ? 1 : 0,
-    }}/>)}
-  </div>
+export default function Art({ featured = false }: { featured?: boolean }) {
+  const cards = featured ? [left, dove, carousel] : [left, back, right]
+  return <>
+    {featured && <span className="dx-art-sky"><Night/></span>}
+    <span className={`dx-fan${featured ? ' featured' : ''}`}>
+      {cards.map(src => <img key={src} src={src} alt="" width={684} height={989} loading="lazy"/>)}
+    </span>
+  </>
 }

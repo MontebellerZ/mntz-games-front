@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import logo from './assets/brand/monteverso-logo.svg'
+import logoLight from './assets/brand/monteverso-logo-light.svg'
 import symbol from './assets/brand/monteverso-symbol.svg'
 import { api, errorText, RequestError, type User } from './platform/api'
 import { accountHref, forgetInvite, navigate, rememberInvite, safeNext, useLocation } from './platform/navigation'
@@ -14,7 +15,7 @@ import { ProfileSettings } from './platform/pages/account/ProfileSettings'
 import { EmailChangeLink } from './platform/pages/account/EmailChangeLink'
 import { MatchPage } from './platform/match/MatchPage'
 import { GamesProvider } from './platform/GamesProvider'
-import { games } from './games'
+import { featuredGameId, games } from './games'
 import { Notifications } from './platform/ToastRegion'
 import { notifications } from './platform/notifications'
 import { manageModalScroll } from './platform/appScroll'
@@ -37,9 +38,10 @@ function Shell({ path, user, children, status, roomHref }: { path: string; user:
     window.addEventListener('popstate', close)
     return () => window.removeEventListener('popstate', close)
   }, [])
-  return <div className="app-shell"><a className="skip" href="#main">Pular para o conteúdo</a>
+  const home = path === '/'
+  return <div className={`app-shell${home ? ' home' : ''}`}><a className="skip" href="#main">Pular para o conteúdo</a>
     <header className="site-header"><div className="header-inner">
-      <Link href="/" className="brand" aria-label="Monteverso — Início"><img src={logo} alt="Monteverso"/></Link>
+      <Link href="/" className="brand" aria-label="Monteverso — Início"><img src={home ? logoLight : logo} alt="Monteverso"/></Link>
       <nav className={`main-nav ${open ? 'open' : ''}`} aria-label="Navegação principal" id="main-nav">{pages.map(([href,label,icon]) => {
         const room = href === '/lobby' && roomHref
         const target = room || href
@@ -59,7 +61,7 @@ function NotFound() {
   return <><PageTitle title="Caminho não encontrado." tag="Erro 404">Esta página não existe ou o endereço está incompleto.</PageTitle><Link className="btn primary" href="/">Voltar ao início <Icon name="arrow"/></Link></>
 }
 function publicPage(path: string) {
-  return path === '/' ? <Home/> : path === '/catalog' ? <Catalog/> : null
+  return path === '/' ? <Home featuredId={featuredGameId}/> : path === '/catalog' ? <Catalog/> : null
 }
 function PrivateSite({ path, query, user, logout, login, updateProfile }: { path: string; query: URLSearchParams; user: User; logout: () => void; login: (u: User) => void; updateProfile: (changes: Partial<Omit<User, 'id'>>) => void }) {
   const status = useConnection(user.id)
@@ -157,7 +159,7 @@ function AppContent() {
       updateProfile={changes => setUser(current => current?.id === user.id ? { ...current, ...changes } : current)}/>
   </GamesProvider>
   const mode = path.slice(1)
-  const protectedPath = safeNext(path)
+  const protectedPath = safeNext(url) ?? safeNext(path)
   let page = publicPage(path)
   if (page && !checking) page = <GamesProvider clients={games}>{page}</GamesProvider>
   if (path === '/email-change') page = checking ? <Loading text="Verificando sua sessão…"/> : <EmailChangeLink key={search} token={query.get('token') ?? ''} signedIn={false} onUser={login}/>

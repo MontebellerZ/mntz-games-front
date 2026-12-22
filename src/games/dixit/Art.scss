@@ -1,0 +1,48 @@
+.dx-fan {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(100%, 410px);
+  isolation: isolate;
+
+  img {
+    width: 25%;
+    height: auto;
+    border-radius: 7%;
+    box-shadow: 0 5px 12px #183a3240;
+    &:first-child { transform: translate(21%, 5%) rotate(-14deg) }
+    &:nth-child(2) { z-index: 1; transform: translateY(-6%) }
+    &:last-child { transform: translate(-21%, 5%) rotate(14deg) }
+  }
+  @media (max-width: 650px) { max-width: 255px }
+
+  &.featured {
+    max-width: none;
+    img {
+      width: 33%;
+      box-shadow: 0 14px 22px #0a0d2d66, 0 2px 4px #0a0d2d4d;
+      transition: transform .35s ease;
+    }
+    @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+      &:hover img:first-child { transform: translate(13%, 2%) rotate(-18deg) }
+      &:hover img:nth-child(2) { transform: translateY(-10%) }
+      &:hover img:last-child { transform: translate(-13%, 2%) rotate(18deg) }
+    }
+  }
+}
+.dx-art-sky {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(ellipse 56% 95% at 83% 70%, #ce817a, #584c7a 56%, transparent), #19223f;
+  .dx-night {
+    display: block;
+    width: 100%;
+    height: 100%;
+    mask-image: linear-gradient(90deg, #0002, black 72%);
+  }
+  @media (max-width: 650px) {
+    background: radial-gradient(ellipse 85% 34% at 50% 40%, #af7084, #51446e 56%, transparent), #19223f;
+    .dx-night { mask-image: linear-gradient(black 30%, #0002 70%) }
+  }
+}

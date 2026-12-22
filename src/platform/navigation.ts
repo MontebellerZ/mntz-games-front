@@ -42,7 +42,7 @@ window.addEventListener('popstate', () => {
 })
 
 export function safeNext(value: string | null) {
-  return value && /^\/(?:(?:invite|room|match|player)\/[A-Za-z0-9_-]+|lobby|profile(?:\/edit)?|history|ranking|settings)$/.test(value) ? value : null
+  return value && /^\/(?:(?:invite|room|match|player)\/[A-Za-z0-9_-]+|lobby(?:\?game=[A-Za-z0-9_-]+)?|profile(?:\/edit)?|history|ranking|settings)$/.test(value) ? value : null
 }
 export function rememberInvite(path: string) {
   if (safeNext(path)?.startsWith('/invite/')) {

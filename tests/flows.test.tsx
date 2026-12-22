@@ -494,18 +494,26 @@ describe('lobby', () => {
     expect(methods).toEqual(['PUT', 'DELETE'])
   })
 
-  it('lista no catálogo só os jogos deste site, com as regras e o atalho para o lobby de cada um', async () => {
+  it('mostra no início um jogo disponível quando o destaque está fora do catálogo', async () => {
+    catalog = () => json([xadrez, damas])
+    stubLobby(lobby)
+    render(<App/>)
+    const spotlight = within(await screen.findByRole('region', { name: 'Jogo em destaque' }))
+    expect(spotlight.getByRole('link', { name: 'Jogar Damas' }).getAttribute('href')).toBe('/lobby?game=damas')
+    expect(screen.queryByText('Dixit')).toBeNull()
+  })
+
+  it('lista no catálogo só os jogos deste site, com o atalho para o lobby de cada um', async () => {
     catalog = () => json([damas, xadrez, leilao])
     stubLobby(lobby)
     history.replaceState(null, '', '/catalog')
     render(<App/>)
     expect(await screen.findByText('02 jogos')).toBeTruthy()
-    expect(screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['Damas', 'Leilão', 'Antes da primeira partida'])
+    expect(screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['Damas', 'Leilão'])
     expect(screen.getByText('ESTRATÉGIA')).toBeTruthy()
     expect(screen.getByText('LEILÃO')).toBeTruthy()
     expect(screen.queryByText('Xadrez')).toBeNull()
-    const rules = screen.getByRole('heading', { name: 'Antes da primeira partida' }).parentElement!
-    expect([...rules.querySelectorAll('p')].map(p => p.textContent)).toEqual([expect.stringMatching(/^Em Damas, a captura é obrigatória/)])
+    expect(screen.queryByRole('heading', { name: 'Antes da primeira partida' })).toBeNull()
     const links = screen.getAllByRole('link', { name: 'Entrar no lobby' })
     expect(links.map(l => l.getAttribute('href'))).toEqual(['/lobby?game=damas', '/lobby?game=leilao'])
 
@@ -1068,6 +1076,38 @@ describe('Dixit', () => {
   // time no longer runs down the clocks or the default waits of whichever test happens to render the table first.
   beforeAll(async () => { await import('../src/games/dixit/Table') })
   beforeEach(() => { catalog = () => json([damas, game]); history.replaceState(null, '', '/match/dx') })
+
+  it('mantém o Dixit em destaque no início e prioriza os favoritos na lista de jogos', async () => {
+    history.replaceState(null, '', '/')
+    catalog = () => json([damas, game, { ...leilao, favorite: true }])
+    stubLobby(lobby)
+    render(<App/>)
+    const spotlight = within(await screen.findByRole('region', { name: 'Jogo em destaque' }))
+    expect(spotlight.getByRole('heading', { name: 'Dixit' })).toBeTruthy()
+    const shelf = within(screen.getByRole('region', { name: 'Escolha seu jogo' }))
+    expect(shelf.getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['Leilão', 'Damas', 'Dixit'])
+    fireEvent.click(spotlight.getByRole('button', { name: 'Como jogar', expanded: false }))
+    expect(spotlight.getByText(/O primeiro narrador é sorteado/).hidden).toBe(false)
+    fireEvent.click(spotlight.getByRole('link', { name: 'Jogar Dixit' }))
+    expect(await screen.findByRole('button', { name: 'Dixit', pressed: true })).toBeTruthy()
+  })
+
+  it('preserva a escolha do destaque para quem precisa entrar na conta antes de jogar', async () => {
+    history.replaceState(null, '', '/')
+    serve(async url => {
+      if (url === '/api/accounts/me') return new Response(null, { status: 401 })
+      if (url === '/api/accounts/login') return json(user)
+      if (url === '/api/lobby') return json(lobby)
+      throw Error('sem resposta')
+    })
+    render(<App/>)
+    fireEvent.click(await screen.findByRole('link', { name: 'Jogar Dixit' }))
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: user.email } })
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'Senha-de-teste1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    expect(await screen.findByRole('button', { name: 'Dixit', pressed: true })).toBeTruthy()
+    expect(location.pathname + location.search).toBe('/lobby?game=dixit')
+  })
 
   it('alterna ranking e relógio independentemente, mantendo lugares e meta da sala', async () => {
     history.replaceState(null, '', '/lobby?game=dixit')
