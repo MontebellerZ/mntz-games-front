@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { useResource } from '../../live'
 import type { HistoryEntry, HistoryPage, PlayerProfile, User } from '../../api'
 import { useGames } from '../../games'
@@ -7,7 +7,7 @@ import { Icon, Link, Loading, Notice, PageTitle } from '../../ui'
 import { PlayerAvatar } from '../../PlayerAvatar'
 import { PlayerLink } from '../../PlayerLink'
 import { ProfileRanks } from '../../Ratings'
-import { ProfileCard } from './ProfileCard'
+import { ProfileBackground, ProfileCard } from './ProfileCard'
 
 const when = (item: HistoryEntry) => item.finishedAt ? new Date(item.finishedAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''
 const matchDetails = (item: HistoryEntry) => [item.gameName, item.modeName, when(item)].filter(Boolean).join(' · ')
@@ -98,17 +98,19 @@ function History({ playerId, viewerId, title = 'Histórico de partidas' }: { pla
 }
 
 /** Shared profile body: the same structure for the viewer and for other players; only editing is owner-only. */
-function ProfileView({ player, viewer }: { player: PlayerProfile; viewer: User }) {
+function ProfileView({ player, viewer, footer }: { player: PlayerProfile; viewer: User; footer?: ReactNode }) {
   const own = player.id === viewer.id
-  return <>
+  return <div className="player-profile-backdrop">
+    <ProfileBackground color={player.profileBackgroundColor} imageUrl={player.profileBackgroundUrl} opacity={player.profileBackgroundOpacity}/>
     <ProfileCard name={player.name} avatarUrl={player.avatarUrl} bannerUrl={player.bannerUrl} own={own} showEditLink={own} headingLevel={1}/>
     <ProfileRanks id={player.id}/>
     <History playerId={player.id} viewerId={viewer.id}/>
-  </>
+    {footer}
+  </div>
 }
 
-export function Player({ user }: { user: User }) {
-  return <ProfileView player={user} viewer={user}/>
+export function Player({ user, footer }: { user: User; footer?: ReactNode }) {
+  return <ProfileView player={user} viewer={user} footer={footer}/>
 }
 
 export function MyHistory({ user }: { user: User }) {

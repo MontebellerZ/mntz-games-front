@@ -54,7 +54,7 @@ function Status({ match, client, busy, received, reload, connected, send, unfram
       {scored && <div className="score-line"><span className="data-label">Placar do confronto</span>
         <strong>{two ? `${a.name} ${points(a.score!)} – ${points(b.score!)} ${b.name}` : ordered.map(s => `${s.name} ${points(s.score!)}`).join(' · ')}</strong></div>}
       <Rematch match={match} busy={busy} send={send} note={client?.rematchNote}/>
-      <div className="stack"><Link href="/lobby" className="btn primary">Nova partida <Icon name="arrow"/></Link><Link href="/history" className="btn quiet">Ver histórico</Link></div></>
+      <div className="stack"><Link href="/lobby" className="btn primary">Nova partida <Icon name="arrow"/></Link></div></>
   } else if (me && !me.left) {
     const graceLeft = Math.max(0, match.graceMs - elapsed)
     const offering = others.filter(s => s.drawOffered).map(s => s.name)
