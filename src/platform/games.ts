@@ -28,7 +28,7 @@ export type SeatLook = { tone: string; role: string; clock: string }
 
 export type GameCard = {
   serial: string; series: string; tag: string; summary: string; players: string; duration: string
-  Art: ComponentType
+  Art: ComponentType<{ featured?: boolean }>
 }
 
 /**
@@ -45,7 +45,7 @@ export type GameClient = {
   /** Set to false when the table presents the result itself. */
   endDialog?: boolean
   card: GameCard
-  /** Short rule shown in the catalog before the first match. */
+  /** Short rule shown when the game is featured on the home page. */
   rules: string
   /** Shown in the status panel while it is the viewer's turn. */
   turnHint?: string

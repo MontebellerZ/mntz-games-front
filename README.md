@@ -57,9 +57,10 @@ As regras específicas, inclusive as exceções de tempo e saída, estão em [Da
 
 ### Catálogo, lobby e salas
 
-- `/` e `/catalog` mostram um card por jogo. Um jogo aparece quando existe nos dois lados: no catálogo da API (`GET /api/games`), que traz nome, modos, categorias e lugares, e no registro deste build, que traz o card, a arte, a regra resumida e a mesa. **Entrar no lobby** abre `/lobby?game={id}`.
+- No início (`/`), o **Jogo em destaque** é o Dixit. **Como jogar** expande as regras resumidas, e **Jogar Dixit** abre o lobby com o jogo selecionado, mesmo se for preciso entrar na conta primeiro. Se o destaque estiver indisponível, aparece o primeiro jogo da lista.
+- A seção **Escolha seu jogo** e o catálogo (`/catalog`) mostram um cartão por jogo. Um jogo aparece quando existe nos dois lados: no catálogo da API (`GET /api/games`), que traz nome, modos, categorias e lugares, e no registro deste build, que traz o cartão, a arte, a regra resumida e a mesa. Clicar no cartão do início ou em **Entrar no lobby** no catálogo abre `/lobby?game={id}`.
 - Em `/lobby`, clique no cartão ilustrado de um jogo para ver os modos e as mesas abertas dele. A escolha de modo vale para **Partida rápida** e **Sala personalizada**. **Buscar partida** entra na fila com as regras indicadas; **Criar sala** usa os lugares, a meta (quando disponíveis) e a visibilidade escolhidos no painel da sala.
-- Com a conta conectada, clique na estrela de um jogo para adicionar ou remover um favorito. A preferência é sincronizada entre dispositivos. Os favoritos aparecem primeiro no lobby e no catálogo e têm prioridade no destaque da página inicial. Favoritar não muda o jogo selecionado.
+- Com a conta conectada, clique na estrela de um jogo para adicionar ou remover um favorito. A preferência é sincronizada entre dispositivos. Os favoritos aparecem primeiro nas listas do início, do lobby e do catálogo, sem substituir o destaque nem mudar o jogo selecionado.
 - Abaixo da quantidade de jogadores, os cartões indicam o total de salas públicas com vaga, anfitrião ativo e sem confirmação em andamento. O total é atualizado a cada 10 segundos e não se limita às 50 salas que a lista pode mostrar.
 - Pré-seleção: o jogo do endereço (`?game=`), senão o da última partida da conta, senão o primeiro na ordem original do catálogo. O modo é o último jogado naquele jogo; sem partidas anteriores, ou se o modo foi removido, vale `5+0` quando o jogo tiver esse modo, senão o primeiro. Uma fila ativa trava o seletor no jogo e no modo dela. Atualizações automáticas não substituem uma escolha manual feita na tela.
 - Na fila, o painel mostra **Procurando adversário…** (ou **Procurando jogadores…** em mesas de mais de dois) até a mesa se formar.
@@ -119,8 +120,8 @@ O servidor define as regras, os modos, as categorias e os lugares do jogo (veja 
 
 1. Crie `src/games/<pasta>/client.ts` exportando um `GameClient` ([games.ts](./src/platform/games.ts)) com o **mesmo `id`** do catálogo da API:
    - `Table`: o componente da mesa, declarado com `lazy(() => import('./Table'))` para que o código do jogo só carregue com a mesa. O jogo define todo o layout abaixo do título. `fullWidth: true` libera também as margens laterais e `endDialog: false` permite apresentar o resultado sem o diálogo automático;
-   - `card`: série, etiqueta, resumo, jogadores, duração e o componente `Art` do card do catálogo;
-   - `rules`: a regra curta mostrada no catálogo;
+   - `card`: série, etiqueta, resumo, jogadores, duração e o componente `Art` do cartão. No destaque da página inicial e na vitrine do catálogo, `Art` recebe `featured` para poder exibir uma ilustração diferente;
+   - `rules`: a regra curta mostrada em **Como jogar** no destaque do início;
    - opcionais: `turnHint` (dica exibida na sua vez), `rematchNote` (como os lugares mudam na revanche) e `seat(n)`, que dá a cada assento um `tone` (classe CSS do marcador), um `role` (por exemplo, "Brancas") e o rótulo do relógio.
 2. Implemente `Table` com `TableProps`:
    - `match`: a partida; `match.state` é a visão que o jogo do servidor montou para quem está olhando (sem o que essa pessoa não pode ver) e `match.seat` é `null` para quem não joga;
@@ -131,7 +132,7 @@ O servidor define as regras, os modos, as categorias e os lugares do jogo (veja 
    Para separar os pedidos recebidos dos demais controles, envolva `controls` em `OfferTarget` e passe em `value` o elemento onde devem aparecer os botões de resposta. Sem esse destino, as propostas aparecem junto dos controles.
 
    `SeatCard`, `PlayerLink` e `playSound` são recursos opcionais para mostrar participantes, abrir perfis e reproduzir sons. A grade de Damas e a mesa de Dixit são exemplos de composições independentes.
-3. Registre o cliente em `src/games/index.ts`.
+3. Registre o cliente em `src/games/index.ts`. Para mudar o jogo em destaque, altere `featuredGameId` nesse arquivo sem reordenar o catálogo.
 4. Escreva em `tests/` os testes das regras locais e dos fluxos da mesa. O `architecture.test.ts` falha se a pasta não estiver registrada, se a plataforma importar o jogo ou se o jogo importar outro jogo.
 
 Um jogo que só existe na API não aparece no catálogo deste site; uma mesa dele aberta por link mostra o aviso para atualizar. Um jogo que só existe aqui também não aparece.
