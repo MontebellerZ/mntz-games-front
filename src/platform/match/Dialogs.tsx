@@ -47,7 +47,7 @@ export function EndDialog({ match, client, busy, send, onClose }: {
             <span className="end-standing-name">{caption(seat)}</span><strong className="end-standing-points">{points(seat.score!)}</strong></li>)}</ol>}
       </div>}
       <Rematch match={match} busy={busy} send={send} note={client?.rematchNote}/>
-      <div className="end-actions"><Link href="/lobby" className="btn primary">Nova partida</Link><Link href="/history" className="btn quiet">Ver histórico</Link></div>
+      <div className="end-actions"><Link href="/lobby" className="btn primary">Nova partida</Link></div>
     </div>
   </dialog>
 }

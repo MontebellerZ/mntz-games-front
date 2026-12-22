@@ -24,6 +24,7 @@ function GameCard({ game }: { game: ListedGame }) {
     <div className="game-info"><div className="game-tags"><span className="pill online"><i /> Disponível</span><span className="data-label">{card.tag.toUpperCase()}</span></div>
       <h3>{game.name}</h3><p>{card.summary}</p>
       <GameFacts game={game}/>
+      {game.client.rules && <details className="game-rules"><summary>Como jogar</summary><p>{game.client.rules}</p></details>}
       <Link className="text-link" href={lobbyHref(game)}>Entrar no lobby <Icon name="arrow" size={16} /></Link>
     </div>
   </article>

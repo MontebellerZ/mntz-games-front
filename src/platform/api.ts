@@ -1,4 +1,7 @@
-export type User = { id: string; email: string; name: string; avatarUrl: string | null; bannerUrl: string | null; isAdmin: boolean }
+export type User = {
+  id: string; email: string; name: string; avatarUrl: string | null; bannerUrl: string | null; isAdmin: boolean
+  profileBackgroundColor?: string | null; profileBackgroundUrl?: string | null; profileBackgroundOpacity?: number | null
+}
 export type Clock = { initialMs: number; incrementMs: number }
 /** A way to play a game (a time control, a board size…). The queue only pairs tickets of the same mode. */
 export type GameMode = {
@@ -65,7 +68,10 @@ export type HistoryEntry = {
 }
 export type HistoryPage = { items: HistoryEntry[]; hasNext: boolean }
 /** Public identity of another player; never carries the email. */
-export type PlayerProfile = { id: string; name: string; avatarUrl: string | null; bannerUrl: string | null }
+export type PlayerProfile = {
+  id: string; name: string; avatarUrl: string | null; bannerUrl: string | null
+  profileBackgroundColor?: string | null; profileBackgroundUrl?: string | null; profileBackgroundOpacity?: number | null
+}
 
 export class RequestError extends Error {
   status: number

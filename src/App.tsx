@@ -26,7 +26,7 @@ import './App.scss'
 
 const pages: [string, string, IconName][] = [
   ['/', 'Início', 'home'], ['/catalog', 'Catálogo', 'grid'], ['/lobby', 'Lobby', 'users'],
-  ['/ranking', 'Ranking', 'trophy'], ['/profile', 'Perfil', 'user'], ['/history', 'Histórico', 'history'],
+  ['/ranking', 'Ranking', 'trophy'],
 ]
 const modes = ['login', 'register', 'confirm', 'resend', 'forgot', 'reset']
 
@@ -100,16 +100,18 @@ function PrivateSite({ path, query, user, logout, login, updateProfile }: { path
   }
   let page = publicPage(path)
   const mode = path.slice(1)
-  if (path === '/profile') page = <><Player user={user}/><button className="btn quiet sign-out" disabled={busy} onClick={() => void signOut()}><Icon name="login"/>Sair da conta</button></>
+  if (path === '/profile') page = <Player user={user} footer={<button className="btn quiet sign-out" disabled={busy}
+    onClick={() => void signOut()}><Icon name="login"/>Sair da conta</button>}/>
   else if (path === '/history') page = <MyHistory user={user}/>
-  else if (path === '/ranking') page = <Ranking key={query.get('game') ?? ''} admin={user.isAdmin} game={query.get('game') ?? undefined}/>
+  else if (path === '/ranking') page = <Ranking key={`${query.get('game') ?? ''}:${query.get('category') ?? ''}`} admin={user.isAdmin}
+    game={query.get('game') ?? undefined} category={query.get('category') ?? undefined} userId={user.id}/>
   else if (path === '/settings' && user.isAdmin) page = <SeasonSettings/>
   else if (path === '/profile/edit') page = <ProfileSettings user={user} onUser={updateProfile}/>
   else if (/^\/player\/[A-Za-z0-9_-]+$/.test(path)) {
     const id = path.split('/')[2]
     page = id === user.id ? <Player user={user}/> : <OtherPlayer key={id} id={id} viewer={user}/>
   }
-  else if (path === '/lobby' || waiting || /^\/invite\/[A-Za-z0-9_-]+$/.test(path)) page = <Lobby key={`${path}?${query.get('game') ?? ''}`} resource={lobby} code={path.startsWith('/invite/') ? path.split('/')[2] : undefined} waiting={waiting} game={query.get('game') ?? undefined}/>
+  else if (path === '/lobby' || waiting || /^\/invite\/[A-Za-z0-9_-]+$/.test(path)) page = <Lobby key={`${path}?${query.get('game') ?? ''}:${query.get('category') ?? ''}`} resource={lobby} code={path.startsWith('/invite/') ? path.split('/')[2] : undefined} waiting={waiting} game={query.get('game') ?? undefined} category={query.get('category') ?? undefined}/>
   else if (path === '/email-change') page = <EmailChangeLink key={String(query)} token={query.get('token') ?? ''} signedIn onUser={login}/>
   else if (/^\/match\/[A-Za-z0-9_-]+$/.test(path)) page = <MatchPage key={path} id={path.split('/')[2]}/>
   else if (modes.includes(mode)) page = mode === 'login' || mode === 'register' ?
@@ -151,7 +153,7 @@ function AppContent() {
   }, [retry])
   useEffect(() => {
     if (!user && !checking) rememberInvite(path)
-    const label = pages.find(([href]) => href === path)?.[1] ?? (path === '/settings' ? 'Configurações da temporada' : path === '/profile/edit' ? 'Editar perfil' : path.startsWith('/player/') ? 'Jogador' : path.startsWith('/match/') ? 'Mesa' : path.startsWith('/room/') ? 'Sala de espera' : path.startsWith('/invite/') ? 'Convite' : 'Conta')
+    const label = pages.find(([href]) => href === path)?.[1] ?? (path === '/settings' ? 'Configurações da temporada' : path === '/profile' ? 'Perfil' : path === '/history' ? 'Histórico' : path === '/profile/edit' ? 'Editar perfil' : path.startsWith('/player/') ? 'Jogador' : path.startsWith('/match/') ? 'Mesa' : path.startsWith('/room/') ? 'Sala de espera' : path.startsWith('/invite/') ? 'Convite' : 'Conta')
     document.title = `${label} · Monteverso`
   }, [path, user, checking])
   if (user) return <GamesProvider key={user.id} clients={games} signedIn>

@@ -70,6 +70,7 @@
 }
 
 .dx-arena { position: relative; isolation: isolate }
+.dx-arena[data-phase=vote] .dx-south .dx-hand { display: none }
 .dx-north, .dx-west, .dx-east, .dx-south, .dx-opponent, .dx-backs, .dx-hand, .dx-guide, .dx-piles, .dx-center, .dx-wait, .dx-pool {
   display: flex; justify-content: center; align-items: center; min-width: 0;
 }
